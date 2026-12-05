@@ -4,20 +4,22 @@
 
 import { BOARD_DISTANCES, GANTRY, STAND_DEPTH, getScenery } from '@/lib/circuit-scenery'
 import { seededRandom } from '@/lib/noise'
+import { playerGarage } from '@/lib/pit-garage'
 import { heightAt } from '@/lib/relief'
 import { getTerrain } from '@/lib/terrain'
 import { createBatch } from './drive-batch'
+import { createGarageMaterials, furnishGarage } from './drive-garage'
 import { boardTexture, concreteTexture } from './drive-textures'
 
 const RISER = 0.8 // m de hauteur par rang de gradins
 // En relief : les longues constructions sont découpées en tronçons posés chacun à son altitude, avec des fondations.
-const CHUNK = { stand: 15, pit: 20 } // m
+// (Ceux du bâtiment des stands viennent de lib/pit-garage.js.)
+const CHUNK = { stand: 15 } // m
 const FOOTING = 2.5 // m sous le sol
 const SEAT_SPACING = 0.64 // m entre deux places
 const SEAT_FILL = 0.8 // part des places occupées
 const AISLE = { every: 11, width: 1.2 } // m : escaliers entre les blocs de places
 const PEOPLE_REACH = 330 // m : au-delà, le public n'est plus dessiné
-const BAY = 5 // m par garage
 
 const CLOTHES = ['#a8453d', '#d4d6d9', '#c2a14a', '#737b8a', '#3f5784', '#b56f3f', '#27304a', '#46705c', '#e6e4df', '#2c2e33', '#5d4a43', '#8f9298']
 const SKIN = ['#e8bb93', '#c98f67', '#9b6a47', '#f1cba9', '#6d4a33']
@@ -67,6 +69,7 @@ export function buildScenery(THREE, road, resources) {
   const steel = colour('#6f7884')
   const dark = colour('#22272f')
   const red = colour('#c8241b')
+  const kit = createGarageMaterials(THREE, resources)
 
   // ---------------------------------------------------------------- Tribunes
   const crowds = [] // un groupe de spectateurs par tronçon : { torsos, heads, x, y, z }
@@ -176,34 +179,47 @@ export function buildScenery(THREE, road, resources) {
     const ground = pit.height
     const upper = 3.2
     const roofY = ground + upper
-    let bayNumber = 0
-    const chunks = chunksOf(pit.length, CHUNK.pit)
-    chunks.forEach(({ along, size }, chunk) => {
-      const origin = placed(pit, along)
-      // Arrière plein et sol des garages.
+    // Les deux garages de la voiture, face à son emplacement : ouverts et meublés à ses couleurs.
+    const { chunks, bays: allBays, own } = playerGarage(road)
+    const mine = (index) => index >= own.first && index < own.first + own.count
+    const room = { front, back: back - 3.6, ground: ground - 0.45 }
+    chunks.forEach(({ along, size, level, slope }, chunk) => {
+      const origin = { ...placed(pit, along), y: level }
+      // Sol des garages, juste sous le béton posé avec la voie (drive-pit.js) : il prend le relais là où la ligne
+      // droite s'écarte du bâtiment. Puis l'arrière plein.
+      const sill = road.relief ? 0.07 : 0.004 // m au-dessus du pied du tronçon
+      batch.box('concrete', origin, { w: size, h: 0.04, d: pit.depth - 3.6, y: sill - 0.02, z: front + (pit.depth - 3.6) / 2, tiltZ: slope }, stoneDark, 3)
       batch.box('concrete', origin, { w: size, h: ground + footing, d: 3.6, y: (ground - footing) / 2, z: back - 1.8 }, stone, 3)
-      batch.box('shade', origin, { w: size, h: footing + 0.05, d: pit.depth - 3.6, y: (0.05 - footing) / 2, z: front + (pit.depth - 3.6) / 2 }, colour('#4a4f57'))
       batch.box('concrete', origin, { w: size, h: 0.45, d: pit.depth - 3.6, y: ground - 0.22, z: front + (pit.depth - 3.6) / 2 }, white, 3)
-      const bays = Math.max(1, Math.round(size / BAY))
-      const width = size / bays
-      for (let bay = 0; bay < bays; bay += 1) {
-        const x = -size / 2 + (bay + 0.5) * width
-        const team = colour(TEAM_BANDS[Math.floor(bayNumber / 2) % TEAM_BANDS.length])
+      const start = allBays.findIndex((bay) => bay.chunk === chunk)
+      const inChunk = allBays.filter((bay) => bay.chunk === chunk)
+      const bays = inChunk.length
+      const { width } = inChunk[0]
+      inChunk.forEach(({ x }, bay) => {
+        const number = start + bay
+        if (mine(number)) {
+          furnishGarage(batch, kit, origin, { x, width, side: number - own.first, room })
+          batch.box('ownMain', origin, { w: width - 0.5, h: 0.4, d: 0.12, x, y: ground - 0.25, z: front + 0.02 })
+          batch.box('ownAccent', origin, { w: width - 0.5, h: 0.09, d: 0.13, x, y: ground - 0.46, z: front + 0.02 })
+          return
+        }
+        const team = colour(TEAM_BANDS[Math.floor(number / 2) % TEAM_BANDS.length])
         batch.box('shade', origin, { w: width, h: ground - 0.45, d: 0.1, x, y: (ground - 0.45) / 2, z: back - 3.66 }, colour('#2b3038'))
         // Établi et caisses au fond du garage.
         batch.box('paint', origin, { w: width * 0.5, h: 0.9, d: 0.7, x: x - width * 0.12, y: 0.5, z: back - 4.1 }, team)
         batch.box('metal', origin, { w: 0.9, h: 1.5, d: 0.6, x: x + width * 0.28, y: 0.8, z: back - 4.2 }, dark)
         // Rideau relevé, plus ou moins.
-        const drop = bayNumber % 3 === 2 ? 1.9 : 0.55
+        const drop = number % 3 === 2 ? 1.9 : 0.55
         batch.box('metal', origin, { w: width - 0.5, h: drop, d: 0.1, x, y: ground - 0.45 - drop / 2, z: front + 0.35 }, steel)
         batch.box('paint', origin, { w: width - 0.5, h: 0.36, d: 0.12, x, y: ground - 0.24, z: front + 0.03 }, team)
-        bayNumber += 1
-      }
+      })
       // Entre les garages : un poteau en façade et une cloison sombre en retrait, pour voir la profondeur.
       for (let pillar = 0; pillar <= bays; pillar += 1) {
         const x = Math.max(-size / 2 + 0.2, Math.min(size / 2 - 0.2, -size / 2 + pillar * width))
         batch.box('concrete', origin, { w: 0.4, h: ground + footing, d: 0.4, x, y: (ground - footing) / 2, z: front + 0.22 }, white, 3)
-        batch.box('shade', origin, { w: 0.12, h: ground - 0.45, d: pit.depth - 5, x, y: (ground - 0.45) / 2, z: back - 3.6 - (pit.depth - 5) / 2 }, colour('#565d67'))
+        // Pas de cloison entre les deux garages de la voiture : ils n'en font qu'un.
+        if (mine(start + pillar - 1) && mine(start + pillar)) continue
+        batch.box('shade', origin, { w: 0.12, h: ground + 0.05, d: pit.depth - 5, x, y: (ground - 0.95) / 2, z: back - 3.6 - (pit.depth - 5) / 2 }, colour('#565d67'))
       }
       // Étage : balcon, baies vitrées en retrait, meneaux, toit débordant et garde-corps.
       batch.box('concrete', origin, { w: size, h: 0.18, d: 1.3, y: ground + 0.09, z: front + 0.65 }, white, 3)
@@ -290,10 +306,11 @@ export function buildScenery(THREE, road, resources) {
     batch.add(`board${board.bars}`, face, origin, { x: -0.035, y: 1.8, z: 0 })
   }
 
-  batch.build(group, materials, resources)
+  batch.build(group, { ...materials, ...kit.materials }, resources)
 
   return {
     group,
+    setColours: kit.setColours,
     update(camera) {
       for (const { torsos, heads, sphere } of crowds) {
         const near = camera.position.distanceTo(sphere.center) - sphere.radius < PEOPLE_REACH

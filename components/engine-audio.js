@@ -1,23 +1,36 @@
 // Son du moteur avec l'API audio du navigateur (Web Audio). Le contexte audio n'est créé qu'au premier `start`,
 // appelé depuis le clic sur « Conduire » : les navigateurs refusent tout son avant un geste. Sans Web Audio, tout
-// reste muet sans erreur. Les valeurs jouées viennent de lib/engine-sound.js.
+// reste muet sans erreur. Les valeurs jouées viennent de lib/engine-sound.js, les boucles de lib/engine-loop.js.
 
-import { ENGINE_SOUND, engineSound } from '@/lib/engine-sound'
+import { engineLoops, loopWeights } from '@/lib/engine-loop'
+import { DEFAULT_SOUND, ENGINE_SOUND, engineSound } from '@/lib/engine-sound'
+import { REAL_LOOPS, REAL_PITCH, realRate, realWeights } from '@/lib/real-engine'
 
-// Voix du moteur : forme d'onde, multiple de la fréquence d'explosion, désaccord (centièmes de demi-ton), volume.
+// Version 1 : voix du moteur (forme d'onde, multiple de la fréquence d'explosion, désaccord en centièmes de demi-ton,
+// volume).
 const VOICES = [
   { type: 'sawtooth', ratio: 1, detune: 0, gain: 0.45 },
   { type: 'sawtooth', ratio: 0.5, detune: 7, gain: 0.35 }, // le grondement
   { type: 'square', ratio: 2, detune: -9, gain: 0.1 },
 ]
+const LOOP_GAIN = 2.1 // volume des boucles de la version 2, réglé pour égaler la version 1 à plein gaz
+// Claquements d'échappement à un changement de rapport : [retard en s, volume].
+const CRACKS = {
+  down: [[0.004, 2], [0.05, 1.25], [0.095, 0.85]],
+  up: [[0, 0.7]],
+}
+const CRACK = { frequency: 1500, q: 0.7, attack: 0.003, length: 0.042 }
 const SMOOTH = 0.03 // s : constante de temps des variations, assez courte pour entendre les passages de rapport
 const FADE = 0.05 // s : ouverture et fermeture du volume général
+const START_DELAY = 0.02 // s : les boucles partent ensemble, à un instant encore à venir
+const HANDOVER = 0.15 // s : constante de temps du passage du son synthétisé au vrai son (version 3)
 
 // Construit les sources dans `context` et les relie à `destination`. Utilisable avec un contexte hors ligne (tests).
-export function createEngineVoice(context, destination) {
+// `pitch` : hauteur d'ensemble des boucles réelles (version 3, voir lib/real-engine.js).
+export function createEngineVoice(context, destination, { version = DEFAULT_SOUND, pitch = REAL_PITCH.default } = {}) {
   const sources = []
-  const start = (node) => {
-    node.start()
+  const start = (node, when) => {
+    node.start(when)
     sources.push(node)
     return node
   }
@@ -27,56 +40,138 @@ export function createEngineVoice(context, destination) {
     node.connect(target)
     return node
   }
+  const filterNode = (type, frequency, q, target) => {
+    const node = context.createBiquadFilter()
+    node.type = type
+    node.frequency.value = frequency
+    node.Q.value = q
+    node.connect(target)
+    return node
+  }
+  const oscillator = (type, target) => {
+    const node = context.createOscillator()
+    node.type = type
+    node.connect(target)
+    return start(node)
+  }
 
   const engine = gainNode(0, destination)
-  const filter = context.createBiquadFilter()
-  filter.type = 'lowpass'
-  filter.Q.value = 0.9
-  filter.connect(engine)
-  // Écrêtage doux : un peu de grain, comme un échappement.
-  const shaper = context.createWaveShaper()
-  shaper.curve = Float32Array.from({ length: 1024 }, (_, i) => Math.tanh(2.2 * (i / 511.5 - 1)))
-  shaper.connect(filter)
-  const oscillators = VOICES.map((voice) => {
-    const oscillator = context.createOscillator()
-    oscillator.type = voice.type
-    oscillator.detune.value = voice.detune
-    oscillator.connect(gainNode(voice.gain, shaper))
-    return { node: start(oscillator), ratio: voice.ratio }
-  })
+  const filter = filterNode('lowpass', 2000, 0.9, engine)
+
+  // Le moteur : `tone` applique le régime à ses sources. Version 3 : `realTone` s'ajoute quand les enregistrements
+  // sont décodés (`addReal`) ; d'ici là, le son synthétisé de la version 2 joue.
+  let tone
+  let realTone = null
+  let synthLevel = null
+  let realLevel = null
+  if (version === '1') {
+    // Écrêtage doux : un peu de grain, comme un échappement.
+    const shaper = context.createWaveShaper()
+    shaper.curve = Float32Array.from({ length: 1024 }, (_, i) => Math.tanh(2.2 * (i / 511.5 - 1)))
+    shaper.connect(filter)
+    const voices = VOICES.map((voice) => {
+      const node = oscillator(voice.type, gainNode(voice.gain, shaper))
+      node.detune.value = voice.detune
+      return { node, ratio: voice.ratio }
+    })
+    tone = (values, time) => {
+      for (const { node, ratio } of voices) glide(node.frequency, values.frequency * ratio, time)
+    }
+  } else {
+    const level = gainNode(LOOP_GAIN, filter)
+    synthLevel = level
+    if (version === '3') realLevel = gainNode(0, filter)
+    const when = context.currentTime + START_DELAY
+    const loops = engineLoops().map(({ rpm, samples, sampleRate }, index) => {
+      const buffer = context.createBuffer(1, samples.length, sampleRate)
+      buffer.getChannelData(0).set(samples)
+      const share = gainNode(index === 0 ? 1 : 0, level)
+      const node = context.createBufferSource()
+      node.buffer = buffer
+      node.loop = true
+      node.connect(share)
+      start(node, when)
+      return { node, share, rpm }
+    })
+    tone = (values, time) => {
+      const weights = loopWeights(values.rpm)
+      loops.forEach(({ node, share, rpm }, index) => {
+        glide(node.playbackRate, values.rpm / rpm, time)
+        glide(share.gain, weights[index], time)
+      })
+      realTone?.(values, time)
+    }
+  }
 
   const turboGain = gainNode(0, destination)
-  const turbo = context.createOscillator()
-  turbo.type = 'sine'
-  turbo.connect(turboGain)
-  start(turbo)
+  const turbo = oscillator('sine', turboGain)
+  const whineGain = gainNode(0, destination)
+  const whine = oscillator('triangle', whineGain)
 
-  // Vent et roulement : bruit blanc filtré, en boucle.
-  const windGain = gainNode(0, destination)
-  const band = context.createBiquadFilter()
-  band.type = 'bandpass'
-  band.frequency.value = 600
-  band.Q.value = 0.6
-  band.connect(windGain)
+  // Bruit blanc en boucle : filtré, il fait le vent et le roulement, et les claquements aux changements de rapport.
   const noise = context.createBuffer(1, context.sampleRate * 2, context.sampleRate)
   const samples = noise.getChannelData(0)
   for (let i = 0; i < samples.length; i += 1) samples[i] = Math.random() * 2 - 1
-  const wind = context.createBufferSource()
-  wind.buffer = noise
-  wind.loop = true
-  wind.connect(band)
-  start(wind)
+  const hiss = context.createBufferSource()
+  hiss.buffer = noise
+  hiss.loop = true
+  const windGain = gainNode(0, destination)
+  hiss.connect(filterNode('bandpass', 600, 0.6, windGain))
+  const crackGain = gainNode(0, destination)
+  hiss.connect(filterNode('bandpass', CRACK.frequency, CRACK.q, crackGain))
+  start(hiss)
 
-  const glide = (param, value, time) => param.setTargetAtTime(value, time, SMOOTH)
+  function glide(param, value, time) {
+    param.setTargetAtTime(value, time, SMOOTH)
+  }
 
   return {
+    // Version 3 : `buffers` = [{ buffer, rpm }] dans l'ordre de REAL_LOOPS. Les boucles partent tout de suite, puis le
+    // son synthétisé s'efface. Sans effet dans les autres versions ou si c'est déjà fait.
+    addReal(buffers) {
+      if (!realLevel || realTone) return
+      const when = context.currentTime + START_DELAY
+      const parts = buffers.map(({ buffer, rpm }) => {
+        const share = gainNode(0, realLevel)
+        const node = context.createBufferSource()
+        node.buffer = buffer
+        node.loop = true
+        node.connect(share)
+        start(node, when)
+        return { node, share, rpm }
+      })
+      realTone = (values, time) => {
+        const weights = realWeights(values.rpm)
+        parts.forEach(({ node, share, rpm }, index) => {
+          glide(node.playbackRate, realRate(values.rpm, rpm, pitch), time)
+          glide(share.gain, weights[index], time)
+        })
+      }
+      const now = context.currentTime
+      realLevel.gain.setTargetAtTime(LOOP_GAIN, now, HANDOVER)
+      synthLevel.gain.setTargetAtTime(0, now, HANDOVER)
+    },
     apply(values, time = context.currentTime) {
-      for (const { node, ratio } of oscillators) glide(node.frequency, values.frequency * ratio, time)
+      tone(values, time)
       glide(engine.gain, values.gain, time)
       glide(filter.frequency, values.cutoff, time)
       glide(turbo.frequency, values.turboFrequency, time)
       glide(turboGain.gain, values.turboGain, time)
+      glide(whine.frequency, values.whineFrequency, time)
+      glide(whineGain.gain, values.whineGain, time)
       glide(windGain.gain, values.windGain, time)
+    },
+    // `kind` : 'up' ou 'down'.
+    shift(kind, time = context.currentTime) {
+      const { gain } = crackGain
+      gain.cancelScheduledValues(time)
+      gain.setValueAtTime(0, time)
+      for (const [delay, level] of CRACKS[kind]) {
+        gain.setValueAtTime(0.001, time + delay)
+        gain.linearRampToValueAtTime(level, time + delay + CRACK.attack)
+        gain.exponentialRampToValueAtTime(0.001, time + delay + CRACK.length)
+        gain.setValueAtTime(0, time + delay + CRACK.length + 0.001)
+      }
     },
     stop() {
       for (const source of sources) source.stop()
@@ -84,7 +179,14 @@ export function createEngineVoice(context, destination) {
   }
 }
 
-export function createEngineAudio() {
+// Version 3 : les fichiers sont téléchargés dès la création (aucun geste requis), décodés une fois le contexte audio
+// ouvert. Un échec (réseau, format) laisse simplement le son synthétisé.
+const fetchRealLoops = () =>
+  Promise.all(REAL_LOOPS.map(({ url }) => fetch(url).then((response) => (response.ok ? response.arrayBuffer() : Promise.reject(new Error(url))))))
+
+export function createEngineAudio(version = DEFAULT_SOUND, { pitch = REAL_PITCH.default } = {}) {
+  const realBytes = version === '3' ? fetchRealLoops() : null
+  realBytes?.catch(() => {})
   let context = null
   let master = null
   let voice = null
@@ -118,8 +220,15 @@ export function createEngineAudio() {
       const limiter = context.createDynamicsCompressor()
       master.connect(limiter)
       limiter.connect(context.destination)
-      voice = createEngineVoice(context, master)
+      voice = createEngineVoice(context, master, { version, pitch })
       voice.apply(engineSound({ rpm: ENGINE_SOUND.idleRpm, throttle: 0, speed: 0 }))
+      const opened = context
+      realBytes
+        ?.then((list) => Promise.all(list.map((bytes) => opened.decodeAudioData(bytes.slice(0)))))
+        .then((buffers) => {
+          if (context === opened && voice) voice.addReal(buffers.map((buffer, index) => ({ buffer, rpm: REAL_LOOPS[index].rpm })))
+        })
+        .catch(() => {})
     } catch {
       context?.close().catch(() => {})
       context = master = voice = null
@@ -151,6 +260,9 @@ export function createEngineAudio() {
     },
     update(values) {
       if (context && audible()) voice.apply(values)
+    },
+    shift(kind) {
+      if (context && audible()) voice.shift(kind)
     },
     dispose() {
       clearTimeout(suspendTimer)

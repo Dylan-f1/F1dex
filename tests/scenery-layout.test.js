@@ -71,6 +71,11 @@ test('les piles de pneus sont juste derrière les murs : jamais un obstacle visi
   for (const [name, road] of roads) {
     const { wall } = getFeatures(road)
     const { stacks } = barrierLayout(road)
+    // Une rue a sa glissière peinte : ni pile de pneus ni grillage.
+    if (getFeatures(road).street) {
+      assert.equal(stacks.length, 0, `${name} : des piles de pneus dans une rue`)
+      continue
+    }
     assert.ok(stacks.length > 20, `${name} : ${stacks.length} piles`)
     const count = road.points.length
     for (const stack of stacks) {
@@ -106,6 +111,10 @@ test('les bosquets complètent les arbres sans s’approcher de la piste ni entr
     const grove = groveTrees(road)
     assert.equal(groveTrees(road), grove, `${name} : bosquets recalculés`)
     assert.deepEqual(groveTrees({ ...road }), grove, `${name} : bosquets non déterministes`)
+    if (getFeatures(road).street) {
+      assert.equal(grove.length, 0, `${name} : des arbres dans une ville`)
+      continue
+    }
     assert.ok(grove.length > trees.length && grove.length <= 1400, `${name} : ${grove.length} arbres pour ${trees.length}`)
     for (const tree of grove) {
       assert.ok([0, 1].includes(tree.kind))

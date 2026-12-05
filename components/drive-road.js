@@ -3,19 +3,21 @@
 // touche là où on les voit.
 
 import { KERB_WIDTH, WALL_HEIGHT, getFeatures } from '@/lib/circuit-features'
+import { cityPalette } from '@/lib/circuit-setting'
 import { offsetPoint, pointAt } from '@/lib/drive-track'
 import { gradeAt, heightAt } from '@/lib/relief'
 import { FENCE_SETBACK, TYRE_STACK, barrierLayout, racingLine } from '@/lib/scenery-layout'
 import { getTerrain, pavedEdge, skirtFoot } from '@/lib/terrain'
 import { byCell, createBatch } from './drive-batch'
 import { buildTerrainMesh } from './drive-terrain'
-import { asphaltTexture, checkerTexture, concreteTexture, fenceTexture, grassTexture, gravelTexture, tyreStackTexture } from './drive-textures'
+import { asphaltTexture, checkerTexture, concreteTexture, fenceTexture, grassTexture, gravelTexture, masonryTexture, tyreStackTexture } from './drive-textures'
 
 const CHUNK = 96 // échantillons (environ 240 m) par morceau de bande : les morceaux hors champ ne sont pas dessinés
 const GROUND_MARGIN = 2600 // m de sol autour du circuit : la brume le recouvre avant son bord
 const ASPHALT_TILE = 6 // m
 const ASPHALT_COLUMNS = 15
 const BELT_HEIGHT = 0.82 // m
+const STREET_BELT_HEIGHT = 1.15 // m : la glissière d'une rue est plus haute
 const FENCE_HEIGHT = 3.2 // m
 const BARRIER_REACH = 650 // m : au-delà, piles de pneus et poteaux ne sont plus dessinés
 
@@ -88,7 +90,8 @@ function rubberShade(road) {
   }
 }
 
-export function buildRoad(THREE, road, resources) {
+// `around` : la mer autour de Monaco (components/drive-surroundings.js, surroundingsGround), ou null.
+export function buildRoad(THREE, road, resources, around = null) {
   const group = new THREE.Group()
   const terrain = getTerrain(road)
   const features = getFeatures(road)
@@ -122,7 +125,19 @@ export function buildRoad(THREE, road, resources) {
   const concrete = texture(concreteTexture)
 
   // Sol.
-  const ground = buildTerrainMesh(THREE, terrain, road.relief, road.bounds, GROUND_MARGIN, material({ map: texture(grassTexture), vertexColors: true, roughness: 1 }), resources)
+  // En ville, le sol est une chaussée de dalles claires, pas de l'herbe.
+  const street = features.street
+  const ground = buildTerrainMesh(
+    THREE,
+    terrain,
+    road.relief,
+    road.bounds,
+    GROUND_MARGIN,
+    material({ map: texture(street ? concreteTexture : grassTexture), vertexColors: true, roughness: 1 }),
+    resources,
+    street ? cityPalette(road).ground : undefined,
+    around,
+  )
   group.add(ground.mesh)
 
   // Asphalte et trace de gomme.
@@ -165,11 +180,13 @@ export function buildRoad(THREE, road, resources) {
   const gravelMaterial = surface({ map: texture(gravelTexture), roughness: 1 }, 1)
   const kerbMaterial = surface({ map: concrete, roughness: 0.7 }, 6)
   const beltMaterial = surface({ roughness: 0.65 }, 0)
-  const wallMaterial = surface({ map: concrete }, 0)
+  // Mur de soutènement : pierre de taille dans une rue, béton sur un circuit.
+  const wallMaterial = surface({ map: street ? texture(masonryTexture) : concrete }, 0)
   const fenceMaterial = surface({ map: texture(fenceTexture), alphaTest: 0.3, roughness: 0.5, metalness: 0.2 }, 0)
   const red = colour('#d8271c')
-  const belt = [colour('#e8eaec'), colour('#1f4f9c'), colour('#e8eaec'), colour('#c8241b')]
-  const retaining = colour('#a9aaa6')
+  const belt = street ? [colour('#ebe8e1'), colour('#c8241b')] : [colour('#e8eaec'), colour('#1f4f9c'), colour('#e8eaec'), colour('#c8241b')]
+  const beltHeight = street ? STREET_BELT_HEIGHT : BELT_HEIGHT
+  const retaining = colour(street ? '#d9c8a2' : '#a9aaa6')
   const steel = colour('#8c949d')
   const { stacks, fence } = barrierLayout(road)
   const sink = terrain ? 0.3 : 0 // la barrière s'enfonce un peu sous le sol en relief
@@ -243,9 +260,9 @@ export function buildRoad(THREE, road, resources) {
       include: both(walled),
       offsetOf: (i) => wallAt(i) - 0.02,
       from: barrierFoot,
-      to: (i) => barrierFoot(i) + sink + BELT_HEIGHT,
+      to: (i) => barrierFoot(i) + sink + beltHeight,
       surfaceMaterial: beltMaterial,
-      colourOf: (segment) => belt[Math.floor(segment / 4) % belt.length],
+      colourOf: (segment) => belt[Math.floor(segment / (street ? 2 : 4)) % belt.length],
       tile: 2,
       flat: true,
     })

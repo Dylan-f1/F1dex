@@ -3,7 +3,7 @@
 import { formatLapTime } from '@/lib/car-drive'
 import { MIN_STINT_WIDTH_FOR_LETTER_PERCENT, TYRES } from '@/lib/constants'
 import { PIT_RULES } from '@/lib/pit-stop'
-import { COMPOUND_IDS, TYRE_WEAR } from '@/lib/tyres'
+import { COMPOUND_IDS, TYRE_WEAR, tyreChoiceOpen } from '@/lib/tyres'
 import Digits from './Digits'
 
 // La course sur le tableau de bord : pneus et usure, voie des stands, arrivée. Même vocabulaire que DriveHud
@@ -17,31 +17,54 @@ const laps = (count) => `${count} tour${count > 1 ? 's' : ''}`
 const isWorn = (tyre) => tyre.wear >= TYRE_WEAR.cliffFrom
 
 // Colonne de gauche, sous le compteur : le train monté, puis ce qu'il faut savoir des stands.
-export function TyreStatus({ hud }) {
+export function TyreStatus({ hud, onToggle }) {
   const { tyre, pit, race } = hud
   const { label, letter, className } = spec(tyre.compound)
   const percent = Math.floor(tyre.wear * 100)
   const worn = isWorn(tyre)
   const limited = pit?.inLane && hud.phase === 'racing'
+  const next = spec(tyre.next)
+  const canChoose = tyreChoiceOpen(pit, race.finished) // dans la voie des stands, avant l'arrêt
+  const summary = `Pneus ${label} : usure ${percent} %, ${laps(tyre.age)}`
   return (
     <>
-      <div role="group" aria-label={`Pneus ${label} : usure ${percent} %, ${laps(tyre.age)}`} className="flex items-stretch bg-panel/90">
+      {/* Le panneau est aussi le bouton du choix des pneus, actif seulement dans la voie des stands. */}
+      <button
+        type="button"
+        disabled={!canChoose}
+        aria-label={canChoose ? `${summary}. Prochain arrêt : ${next.label}. Choisir les pneus` : summary}
+        aria-expanded={canChoose ? tyre.choosing : undefined}
+        // `pointerdown` : un deuxième doigt posé pendant que l'autre accélère ne produit pas toujours de `click`.
+        // Au clavier (Entrée, Espace), seul `click` arrive, avec `detail` à zéro.
+        onPointerDown={onToggle}
+        onClick={(event) => event.detail === 0 && onToggle()}
+        className={`pointer-events-auto flex items-stretch bg-panel/90 text-left enabled:active:bg-line ${BUTTON}`}
+      >
         <span aria-hidden="true" className={`flex w-9 items-center justify-center font-display text-[22px] font-extrabold ${className}`}>
           {letter}
         </span>
-        <div aria-hidden="true" className="min-w-[92px] px-2 py-1">
-          <div className="flex items-baseline gap-1.5">
+        <span aria-hidden="true" className="block min-w-[92px] px-2 py-1">
+          <span className="flex items-baseline gap-1.5">
             <span className="min-w-[2.4em] text-right font-display text-[22px] leading-none font-bold">
               <Digits value={`${percent} %`} spoken={false} />
             </span>
             <span className="text-[12px] text-mute uppercase">usure</span>
-          </div>
-          <div className="mt-1 h-1 bg-line">
-            <div className={`h-full ${worn ? 'bg-tyre-medium' : 'bg-ink'}`} style={{ width: `${percent}%` }} />
-          </div>
-          <div className="mt-0.5 text-[12px] text-mute">{laps(tyre.age)}</div>
-        </div>
-      </div>
+          </span>
+          <span className="mt-1 block h-1 bg-line">
+            <span className={`block h-full ${worn ? 'bg-tyre-medium' : 'bg-ink'}`} style={{ width: `${percent}%` }} />
+          </span>
+          <span className="mt-0.5 block text-[12px] whitespace-nowrap text-mute">
+            {laps(tyre.age)}
+            {pit !== null && !race.finished && (
+              <span className="text-ink">
+                {' '}
+                · arrêt : {next.letter}
+                {canChoose && ' ▾'}
+              </span>
+            )}
+          </span>
+        </span>
+      </button>
       {limited && (
         <div className="bg-ink px-3 py-1 font-display text-[16px] font-extrabold text-bg uppercase">Limiteur {LIMIT}</div>
       )}
@@ -67,7 +90,9 @@ export function RaceOverlay({ hud, onNextTyre, onRestart, onQuit }) {
       {race.finished ? (
         <Finish race={race} onRestart={onRestart} onQuit={onQuit} />
       ) : (
-        (choosing || stopping) && <PitPanel pit={pit} next={tyre.next} stopping={stopping} onNextTyre={onNextTyre} />
+        (choosing || stopping || (tyre.choosing && pit !== null)) && (
+          <PitPanel pit={pit} next={tyre.next} stopping={stopping} approaching={choosing} lights={hud.lights !== null} onNextTyre={onNextTyre} />
+        )
       )}
       <p className="sr-only" aria-live="polite">
         {announce(hud, stopping)}
@@ -80,27 +105,33 @@ export function RaceOverlay({ hud, onNextTyre, onRestart, onQuit }) {
 function announce({ tyre, pit, race }, stopping) {
   if (race.finished) return `Arrivée après ${laps(race.total)}. Temps total ${formatLapTime(race.time)}.`
   if (stopping) return 'Arrêt aux stands, changement de pneus.'
+  if (tyre.picked) return `Prochain arrêt : pneus ${spec(tyre.next).label}.`
+  if (tyre.choosing) return 'Choix des pneus : H pour dur, M pour medium, S pour tendre.'
   if (pit?.inLane) {
     return pit.served
       ? `Pneus ${spec(tyre.compound).label} montés.`
-      : `Voie des stands, vitesse limitée à ${LIMIT} kilomètres par heure. Touches 1, 2, 3 pour choisir les pneus.`
+      : `Voie des stands, vitesse limitée à ${LIMIT} kilomètres par heure. Touches H, M ou S pour choisir les pneus ; dans les stands, on freine avec la flèche du bas ou Espace.`
   }
   return isWorn(tyre) ? 'Pneus usés.' : ''
 }
 
-function PitPanel({ pit, next, stopping, onNextTyre }) {
+// `approaching` : dans la voie, avant le box. `lights` : les feux de départ sont affichés ; en écran étroit, le panneau
+// passe dessous pour ne pas les cacher.
+function PitPanel({ pit, next, stopping, approaching, lights, onNextTyre }) {
   const done = stopping ? 1 - pit.service / pit.serviceTotal : 0
   return (
-    // Juste sous les boutons du cadre : plus bas, le panneau cache la voiture et les mécaniciens pendant l’arrêt. En
-    // écran étroit, il passe sous les deux panneaux du haut, qui occupent toute la largeur.
-    <div className="pointer-events-auto absolute top-28 left-1/2 z-10 -translate-x-1/2 bg-panel/95 max-[639px]:top-[max(17rem,36%)] px-2.5 py-2 text-center">
+    // À droite sous le chronomètre : au milieu, le panneau cacherait le bras de l’écurie et les mécaniciens. En écran
+    // étroit, il passe au centre sous les deux panneaux du haut, qui occupent toute la largeur.
+    <div className={`pointer-events-auto absolute top-28 right-3 z-10 bg-panel/95 px-2.5 py-2 text-center max-[639px]:right-auto max-[639px]:left-1/2 max-[639px]:-translate-x-1/2 ${lights ? 'max-[639px]:top-[max(17rem,48%)]' : 'max-[639px]:top-[max(17rem,36%)]'}`}>
       <p className="font-display text-[18px] leading-tight font-extrabold whitespace-nowrap uppercase">
         {stopping ? (
           <>
             À l’arrêt : <Digits value={`${pit.service.toFixed(1)} s`} spoken={false} />
           </>
-        ) : (
+        ) : approaching ? (
           <>Box à {pit.toBox} m</>
+        ) : (
+          <>Prochain arrêt</>
         )}
       </p>
       {stopping && (
@@ -109,12 +140,11 @@ function PitPanel({ pit, next, stopping, onNextTyre }) {
         </div>
       )}
       <div role="group" aria-label="Pneus à monter" className="mt-2 flex gap-1.5">
-        {COMPOUND_IDS.map((id, index) => (
+        {COMPOUND_IDS.map((id) => (
           <button
             key={id}
             type="button"
             aria-pressed={next === id}
-            aria-keyshortcuts={String(index + 1)}
             // `pointerdown` : un deuxième doigt posé pendant que l'autre accélère ne produit pas toujours de `click`.
             onPointerDown={() => onNextTyre(id)}
             onClick={() => onNextTyre(id)}
@@ -127,8 +157,8 @@ function PitPanel({ pit, next, stopping, onNextTyre }) {
           </button>
         ))}
       </div>
-      <p aria-hidden="true" className="mt-1 text-[11px] text-mute pointer-coarse:hidden">
-        Touches 1, 2, 3
+      <p aria-hidden="true" className="mt-1 text-[12px] text-mute pointer-coarse:hidden">
+        Touches H, M, S · frein : ↓ ou Espace
       </p>
     </div>
   )

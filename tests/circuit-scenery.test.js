@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { BOARD_DISTANCES, STAND_DEPTH, getScenery, hitsScenery } from '../lib/circuit-scenery.js'
+import { settingOf } from '../lib/circuit-setting.js'
 import { buildCircuitTrack, buildDriveTrack, createDriveState, pointAt, stepDrive } from '../lib/car-drive.js'
 import { buildTrack } from '../lib/track.js'
 
@@ -30,12 +31,18 @@ test('le décor est déterministe et calculé une seule fois par piste', () => {
   assert.deepEqual(again.stands.map((stand) => [stand.x, stand.z]), first.stands.map((stand) => [stand.x, stand.z]))
 })
 
-test('chaque circuit a des tribunes, un portique et des arbres ; les vrais circuits ont des panneaux de freinage', () => {
+test('chaque circuit a des tribunes et un portique, des arbres (ou des immeubles en ville) ; les vrais circuits ont des panneaux de freinage', () => {
   for (const [name, road] of roads) {
     const scenery = getScenery(road)
     assert.ok(scenery.stands.length >= 1, `${name} : pas de tribune`)
-    assert.ok(scenery.trees.length > 20, `${name} : trop peu d'arbres`)
-    assert.ok(scenery.trees.length <= 1200)
+    if (settingOf(road) === 'urban') {
+      assert.equal(scenery.trees.length, 0, `${name} : des arbres dans une ville`)
+      assert.ok(scenery.city.length > 100, `${name} : ${scenery.city.length} immeubles`)
+    } else {
+      assert.ok(scenery.trees.length > 20, `${name} : trop peu d'arbres`)
+      assert.ok(scenery.trees.length <= 1200)
+      assert.equal(scenery.city.length, 0, `${name} : des immeubles hors d'une ville`)
+    }
     const start = pointAt(road, 0)
     assert.ok(Math.hypot(scenery.gantry.x - start.x, scenery.gantry.z - start.z) < 0.01, `${name} : portique hors de la ligne de départ`)
     if (name !== 'fictif') assert.ok(scenery.boards.length >= 3, `${name} : ${scenery.boards.length} panneaux`)

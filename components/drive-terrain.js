@@ -7,17 +7,17 @@ export const GRASS_TILE = 7 // m par répétition de la texture
 const FLAT_CELL = 24 // m, maille du sol d'un circuit sans relief
 
 // Multiplicateur de couleur de l'herbe en (x, z) ; `rise` : 0 au point bas, 1 au point haut.
-function makeTint(THREE) {
+function makeTint(THREE, ground) {
   const noise = createNoise('prairie')
-  const dry = new THREE.Color('#e6d9a8')
-  const lush = new THREE.Color('#d2f0c4')
+  const dry = new THREE.Color(ground?.dry ?? '#e6d9a8')
+  const lush = new THREE.Color(ground?.lush ?? '#d2f0c4')
   const colour = new THREE.Color()
   return (x, z, rise) => {
     const patch = fbm(noise, x / 90, z / 90, 4)
     const wide = fbm(noise, x / 310 + 40, z / 310 + 40, 3)
     colour.copy(lush).lerp(dry, Math.max(0, Math.min(1, (wide - 0.42) * 3)))
     // Bandes de tonte, larges et discrètes.
-    const stripe = Math.floor((x + z * 0.35) / 11) % 2 ? 1.05 : 0.95
+    const stripe = ground ? 1 : Math.floor((x + z * 0.35) / 11) % 2 ? 1.05 : 0.95
     return colour.multiplyScalar((0.72 + patch * 0.5 + rise * 0.12) * stripe)
   }
 }
@@ -37,9 +37,17 @@ function addGrid(mesh, minX, minZ, cellX, cellZ, columns, rows, heightOf) {
 }
 
 // `terrain` : résultat de getTerrain, ou null pour un circuit plat (`bounds` sert alors d'emprise). `margin` : m de
-// sol au-delà. Renvoie { mesh, level } où `level` est l'altitude du sol au loin.
-export function buildTerrainMesh(THREE, terrain, relief, bounds, margin, material, resources) {
-  const tint = makeTint(THREE)
+// sol au-delà. `ground` : { lush, dry } pour un sol qui n'est pas de l'herbe (ville). `around` (Monaco,
+// lib/monaco-surroundings.js) : { sea(x, z) → part tirée vers le fond de la mer `bed`, bed }.
+// Renvoie { mesh, level } où `level` est l'altitude du sol au loin.
+export function buildTerrainMesh(THREE, terrain, relief, bounds, margin, material, resources, ground, around = null) {
+  const tint = makeTint(THREE, ground)
+  // Sol tiré vers le fond de la mer : rive en pente, puis le fond.
+  const lowered = (x, z, y) => {
+    if (!around?.sea) return y
+    const share = around.sea(x, z)
+    return share > 0 && around.bed < y ? y + (around.bed - y) * share : y
+  }
   const low = relief?.min ?? 0
   const span = Math.max(1, (relief?.max ?? 0) - low)
   const mesh = {
@@ -47,7 +55,8 @@ export function buildTerrainMesh(THREE, terrain, relief, bounds, margin, materia
     colours: [],
     uvs: [],
     indices: [],
-    add(x, y, z) {
+    add(x, rawY, z) {
+      const y = lowered(x, z, rawY)
       this.positions.push(x, y, z)
       this.uvs.push(x / GRASS_TILE, z / GRASS_TILE)
       const colour = tint(x, z, Math.max(0, Math.min(1, (y - low) / span)))
@@ -73,11 +82,13 @@ export function buildTerrainMesh(THREE, terrain, relief, bounds, margin, materia
     [minX - margin, minX, minZ, maxZ],
     [maxX, maxX + margin, minZ, maxZ],
   ]
-  for (const [x0, x1, z0, z1] of bands) {
-    const columns = Math.ceil((x1 - x0) / (FLAT_CELL * 3)) + 1
-    const rows = Math.ceil((z1 - z0) / (FLAT_CELL * 3)) + 1
+  // Avec la mer, les bandes de côté sont plus fines : la côte les traverse (au nord et au sud, tout est terre ou mer).
+  bands.forEach(([x0, x1, z0, z1], band) => {
+    const bandCell = around?.sea && band >= 2 ? FLAT_CELL : FLAT_CELL * 3
+    const columns = Math.ceil((x1 - x0) / bandCell) + 1
+    const rows = Math.ceil((z1 - z0) / bandCell) + 1
     addGrid(mesh, x0, z0, (x1 - x0) / (columns - 1), (z1 - z0) / (rows - 1), columns, rows, () => level)
-  }
+  })
 
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(mesh.positions, 3))

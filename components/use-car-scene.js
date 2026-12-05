@@ -118,6 +118,7 @@ function createScene({
   road,
   assist,
   sound,
+  line,
   race,
   codeCar,
   onStatus,
@@ -210,12 +211,14 @@ function createScene({
     uBoxSize: { value: new THREE.Vector3(1, 1, 1) },
   }
   let current = { livery, team }
+  let drive = null // la conduite, créée après la voiture
   let decals = null // logos et inscriptions : absents de la voiture de repli
   let slots = []
   const showDecals = () => decals?.show(decalPlan(current.team, current.livery, slots))
   function setLivery(next, nextTeam) {
     current = { livery: next, team: nextTeam }
     showDecals()
+    drive?.setTeam(next)
     materials.livery.color.set(next.base)
     materials.accent.color.set(accentFor(next.base))
     materials.wing.color.set(next.wing)
@@ -363,7 +366,7 @@ ${LIVERY_FRAGMENT_GLSL}`)
   if (codeCar) showCar('code', addCodeCar)
   else loadModelCar()
 
-  const drive = createDriveMode({
+  drive = createDriveMode({
     THREE,
     scene,
     camera,
@@ -380,8 +383,10 @@ ${LIVERY_FRAGMENT_GLSL}`)
     },
   })
 
+  drive.setTeam(current.livery)
   drive.setAssist(assist)
   drive.setSound(sound)
+  drive.setLine(line)
   drive.setRace(race)
   drive.setRoad(road)
 
@@ -460,9 +465,11 @@ ${LIVERY_FRAGMENT_GLSL}`)
     setRoad: drive.setRoad,
     setAssist: drive.setAssist,
     setSound: drive.setSound,
+    setLine: drive.setLine,
     setRace: drive.setRace,
     restartDriving: drive.restart,
     setNextTyre: drive.setNextTyre,
+    toggleTyreMenu: drive.toggleTyreMenu,
     setTouch: drive.setTouch,
     dispose() {
       disposed = true
@@ -485,11 +492,11 @@ ${LIVERY_FRAGMENT_GLSL}`)
 
 // Monte la scène three.js dans le conteneur renvoyé (ref) et expose des commandes. three.js est chargé
 // à la demande : la page garage seule paie son poids, pas le reste du site.
-export function useCarScene({ livery, team, autoRotate, road, assist, sound, race }) {
+export function useCarScene({ livery, team, autoRotate, road, assist, sound, line, race }) {
   const containerRef = useRef(null)
   const sceneRef = useRef(null)
   // Valeurs courantes lues au moment où la scène se monte (le chargement est asynchrone).
-  const latest = useRef({ livery, team, autoRotate, road, assist, sound, race })
+  const latest = useRef({ livery, team, autoRotate, road, assist, sound, line, race })
   const [status, setStatus] = useState('loading')
   // 'model' (modèle 3D reconstruit), 'code' (monoplace construite en code, sur demande) ou 'fallback' (voiture en
   // formes simples) : sert à la légende sous la visionneuse.
@@ -499,13 +506,14 @@ export function useCarScene({ livery, team, autoRotate, road, assist, sound, rac
   const [hud, setHud] = useState(null)
 
   useEffect(() => {
-    latest.current = { livery, team, autoRotate, road, assist, sound, race }
+    latest.current = { livery, team, autoRotate, road, assist, sound, line, race }
     sceneRef.current?.setAutoRotate(autoRotate)
     sceneRef.current?.setRoad(road)
     sceneRef.current?.setAssist(assist)
     sceneRef.current?.setSound(sound)
+    sceneRef.current?.setLine(line)
     sceneRef.current?.setRace(race)
-  }, [livery, team, autoRotate, road, assist, sound, race])
+  }, [livery, team, autoRotate, road, assist, sound, line, race])
 
   // À part : changer d'écurie repose les logos, un réglage de conduite ne doit pas le faire.
   useEffect(() => {
@@ -541,6 +549,7 @@ export function useCarScene({ livery, team, autoRotate, road, assist, sound, rac
           road: latest.current.road,
           assist: latest.current.assist,
           sound: latest.current.sound,
+          line: latest.current.line,
           race: latest.current.race,
           // Lu ici, côté navigateur : la page reste statique.
           codeCar: new URLSearchParams(window.location.search).get('voiture') === 'code',
@@ -582,6 +591,7 @@ export function useCarScene({ livery, team, autoRotate, road, assist, sound, rac
     },
     setTouch: (next) => sceneRef.current?.setTouch(next),
     setNextTyre: (compound) => sceneRef.current?.setNextTyre(compound),
+    toggleTyreMenu: () => sceneRef.current?.toggleTyreMenu(),
     restartDriving: () => sceneRef.current?.restartDriving(),
     goToView: (position) => sceneRef.current?.goToView(position),
   }

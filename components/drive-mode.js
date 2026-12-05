@@ -6,28 +6,41 @@
 
 import { AMBIANCES, pickAmbiance, sunVector } from '@/lib/ambiance'
 import { DEFAULT_VIEW } from '@/lib/car-camera'
+import { engineLoops } from '@/lib/engine-loop'
 import { loadBest, saveBest } from '@/lib/best-laps'
 import { ASSISTS, DEFAULT_ASSIST } from '@/lib/car-physics'
 import { DRIVE, buildDriveTrack, chooseNextTyre, createDriveState, groundUnder, pointAt, raceStints, stepDrive, tyreAge } from '@/lib/car-drive'
 import { getFeatures } from '@/lib/circuit-features'
-import { getScenery } from '@/lib/circuit-scenery'
+import { getCity, getScenery } from '@/lib/circuit-scenery'
+import { teamKit } from '@/lib/pit-garage'
 import { getPitLane, relOf } from '@/lib/pit-lane'
 import { PIT_RULES } from '@/lib/pit-stop'
-import { COMPOUND_IDS, DEFAULT_COMPOUND, compoundOr } from '@/lib/tyres'
-import { ENGINE_SOUND, engineSound, soundRevs } from '@/lib/engine-sound'
+import { DEFAULT_COMPOUND, TYRE_MENU, compoundOr, tyreChoiceOpen, tyreKey } from '@/lib/tyres'
+import { ENGINE_SOUND, downshiftBlip, engineSound, pickSound, shiftOf, soundRevs } from '@/lib/engine-sound'
+import { pickPitch } from '@/lib/real-engine'
+import { guideLine } from '@/lib/racing-line'
 import { FICTIVE_RELIEF } from '@/lib/relief'
 import { barrierLayout, groveTrees, racingLine } from '@/lib/scenery-layout'
 import { TERRAIN, floorAt, getTerrain } from '@/lib/terrain'
+import { tunnelLight, tunnelShade } from '@/lib/tunnel'
+import { farBlocks, getSurroundings } from '@/lib/monaco-surroundings'
+import { buildGuide } from './drive-guide'
 import { buildPit } from './drive-pit'
+import { buildCity } from './drive-city'
+import { buildLandmarks } from './drive-landmarks'
+import { buildHarbour } from './drive-harbour'
 import { buildRoad } from './drive-road'
 import { buildScenery } from './drive-scenery'
 import { buildSky, warmSky } from './drive-sky'
+import { buildSurroundings, surroundingsGround } from './drive-surroundings'
+import { buildTunnel } from './drive-tunnel'
 import { contactTexture, textureWarmUps } from './drive-textures'
 import { buildTrees } from './drive-trees'
 import { createEngineAudio } from './engine-audio'
 
 const CHASE_DISTANCE = { still: 8, fast: 12 } // m derrière la voiture, à l'arrêt et à pleine vitesse
 const CHASE_HEIGHT = 2.8
+const CONTACT_HEIGHT = 0.04 // m : ombre de contact au-dessus du sol
 const LOOK_HEIGHT = 0.8 // m au-dessus du sol : hauteur du point visé
 // Appoint venant de la caméra : sans lui, l'arrière de la voiture reste noir selon le cap (force : lib/ambiance.js).
 const FILL_LIGHT = { colour: '#dfe7f5', lift: 3 }
@@ -50,15 +63,15 @@ const LIGHTS_OUT_VISIBLE = 1.2 // s pendant lesquelles les feux restent affiché
 const REV_LIMIT = 13000
 export const DRIVE_FOV = { wide: 50, narrow: 64 }
 const PIT_HINT = 220 // m avant l'entrée des stands : distance annoncée
-// Touches 1, 2, 3 (rangée du haut ou pavé numérique) : gomme à monter au prochain arrêt.
-const TYRE_KEYS = Object.fromEntries(COMPOUND_IDS.flatMap((id, index) => [[`Digit${index + 1}`, id], [`Numpad${index + 1}`, id]]))
-
-// Touches lues par `event.code` (position physique) : KeyW/KeyA/KeyS/KeyD sont Z/Q/S/D sur un clavier AZERTY.
+// Touches lues par `event.code` (position physique) : KeyW/KeyA/KeyD sont Z/Q/D sur un clavier AZERTY, et KeyS est S dans
+// les deux dispositions. Sur la piste S freine ; dans la voie des stands, S choisit les pneus tendres (voir onKeyDown) et
+// on freine avec la flèche du bas ou Espace.
 const KEY_ACTIONS = {
   ArrowUp: 'throttle',
   KeyW: 'throttle',
   ArrowDown: 'brake',
   KeyS: 'brake',
+  Space: 'brake',
   ArrowLeft: 'left',
   KeyA: 'left',
   ArrowRight: 'right',
@@ -95,8 +108,14 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
   let assist = DEFAULT_ASSIST
   let race = { laps: null, compound: DEFAULT_COMPOUND } // `laps` : null en roulage libre
   let fitted = null // gomme affichée sur les roues
-  const audio = createEngineAudio()
+  const audio = createEngineAudio(pickSound(window.location.search), { pitch: pickPitch(window.location.search) })
   let revs = ENGINE_SOUND.idleRpm // régime entendu
+  let heardGear = 1 // rapport de l'image précédente, pour repérer les changements
+  let downshiftAge = Infinity // s depuis le dernier rétrogradage
+  let showLine = false // flèches de trajectoire sur la piste
+  let tyreMenu = 0 // s pendant lesquelles le choix des pneus reste ouvert (0 : fermé)
+  let pickedUntil = 0 // fin de l'annonce du train choisi
+  let heldPick = null // touche qui vient de servir au choix, encore enfoncée
   const keys = { throttle: false, brake: false, left: false, right: false }
   const touch = { throttle: 0, brake: 0, steer: 0 }
   // Réglages du showroom, à restaurer en sortant (on ne copie que ces champs : le reste de la caméra est en lecture seule).
@@ -116,6 +135,9 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
   const focus = new THREE.Vector3()
   let showroomLook = null // ce que la conduite a changé dans la scène du garage, à restaurer en sortant
   let contact = null // ombre de contact sous la voiture, créée à la première conduite
+  let colours = teamKit({ base: '#2b303a', trim: '#c9ced6' }) // couleurs de l'écurie dans les stands
+  let wheelSpots // places des roues dans le repère de la voiture, mesurées à la première image
+  const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)')
 
   function buildVisuals() {
     const resources = []
@@ -123,12 +145,20 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
     const terrain = getTerrain(road)
     const groundY = (x, z) => terrain?.surface(x, z) ?? 0
     const heading = pointAt(road, 0).heading
-    const surfaces = buildRoad(THREE, road, resources)
+    const surfaces = buildRoad(THREE, road, resources, surroundingsGround(road))
     const buildings = buildScenery(THREE, road, resources)
+    const city = buildCity(THREE, road, resources)
+    const landmarks = buildLandmarks(THREE, road, resources)
+    const harbour = buildHarbour(THREE, road, resources)
+    const tunnel = buildTunnel(THREE, road, resources)
+    const outskirts = buildSurroundings(THREE, road, resources)
     const pits = buildPit(THREE, road, resources)
+    for (const part of [buildings, pits]) part.setColours?.(colours)
     const trees = buildTrees(THREE, road, groundY, ambiance.fog.far, resources)
     const sky = buildSky(THREE, ambiance, heading, resources)
-    group.add(sky.group, surfaces.group, buildings.group, pits.group, trees.group)
+    const guide = buildGuide(THREE, road, resources)
+    guide.mesh.visible = showLine
+    group.add(sky.group, surfaces.group, guide.mesh, buildings.group, city.group, landmarks.group, harbour.group, tunnel.group, outskirts.group, pits.group, trees.group)
     group.visible = active
     scene.add(group)
     return {
@@ -136,11 +166,19 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
       resources,
       sun: sunVector(ambiance.sun, heading),
       pits,
+      guide,
+      setColours(next) {
+        for (const part of [buildings, pits]) part.setColours?.(next)
+      },
       // À chaque image : le ciel suit la caméra, les détails lointains sont retirés.
       update(view) {
         sky.follow(view, surfaces.level)
         surfaces.update(view)
         buildings.update(view)
+        city.update(view)
+        landmarks.update(view)
+        harbour.update(view)
+        outskirts.update(view)
         trees.update(view)
       },
     }
@@ -191,7 +229,7 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
     const geometry = new THREE.PlaneGeometry(7.4, 3.5).rotateX(-Math.PI / 2)
     const material = new THREE.MeshBasicMaterial({ map: texture, transparent: true, opacity: 0.45, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8 })
     const mesh = new THREE.Mesh(geometry, material)
-    mesh.position.y = 0.04
+    mesh.position.y = CONTACT_HEIGHT
     return { mesh, resources: [texture, geometry, material] }
   }
 
@@ -206,10 +244,12 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
   // chacune), pour que ni la page ni le premier « Conduire » ne se figent. Ce qui reste est terminé au clic.
   function warmUp(target) {
     const steps = (function* () {
-      for (const compute of [getPitLane, getFeatures, getScenery, getTerrain, barrierLayout, groveTrees, racingLine]) {
+      for (const compute of [getPitLane, getFeatures, getScenery, getCity, getTerrain, getSurroundings, farBlocks, barrierLayout, groveTrees, racingLine, guideLine]) {
         compute(target)
         yield
       }
+      engineLoops()
+      yield
       yield* textureWarmUps()
       yield* warmSky(ambiance)
     })()
@@ -244,6 +284,8 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
     // Attente variable après le 5e feu, comme en course : on ne peut pas anticiper l'extinction.
     state = createDriveState(road, { hold: 0.6 + Math.random() * 1.6, best, raceLaps: race.laps, compound: race.compound })
     showCompound()
+    wheels.setMounted(true)
+    visuals?.pits.reset()
     savedBest = state.bestSerial
     seenCrashes = 0
     noticeUntil = 0
@@ -251,13 +293,17 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
     lastTime = null
     cameraHeading = state.heading
     revs = ENGINE_SOUND.idleRpm
+    heardGear = 1
+    downshiftAge = Infinity
+    tyreMenu = 0
+    pickedUntil = 0
     wheels.reset()
   }
 
   // La bande des pneus suit la gomme montée.
-  function showCompound() {
-    if (state.tyre.compound === fitted) return
-    fitted = state.tyre.compound
+  function showCompound(compound = state.tyre.compound) {
+    if (compound === fitted) return
+    fitted = compound
     wheels.setCompound(fitted)
   }
 
@@ -269,8 +315,19 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
     emitHud(0, true)
   }
 
-  function pickTyre(compound) {
+  // `confirm` : au clavier, le panneau s'affiche un instant pour montrer le choix.
+  function pickTyre(compound, confirm = false) {
     state = chooseNextTyre(state, compound)
+    tyreMenu = confirm ? TYRE_MENU.confirm : 0
+    pickedUntil = lastHud + NOTICE_MS
+    emitHud(lastHud, true)
+  }
+
+  // Le choix des pneus n'existe que dans la voie des stands, avant l'arrêt (sinon H, M et S ne font rien, et S freine).
+  const canChooseTyre = () => getPitLane(road) !== null && tyreChoiceOpen(state.pit, state.finished)
+
+  function setTyreMenu(left) {
+    tyreMenu = left
     emitHud(lastHud, true)
   }
 
@@ -291,10 +348,24 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
     keys.throttle = keys.brake = keys.left = keys.right = false
     touch.throttle = touch.brake = touch.steer = 0
     resetRequested = false
+    heldPick = null
   }
 
   function onKeyDown(event) {
     if (event.metaKey || event.ctrlKey || event.altKey) return
+    // La touche qui vient de servir au choix (ou à fermer le choix) est ignorée tant qu'elle reste enfoncée : Échap répété quitterait.
+    if (event.code === heldPick) {
+      event.preventDefault()
+      return
+    }
+    const choice = canChooseTyre() ? tyreKey(tyreMenu > 0, event) : null
+    if (choice) {
+      event.preventDefault()
+      heldPick = event.code
+      if (choice.pick) pickTyre(choice.pick, true)
+      else setTyreMenu(0)
+      return
+    }
     if (event.code === 'Escape') {
       event.preventDefault()
       onExit()
@@ -304,11 +375,6 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
       if (!event.repeat) resetRequested = true
       return
     }
-    if (TYRE_KEYS[event.code]) {
-      event.preventDefault()
-      pickTyre(TYRE_KEYS[event.code])
-      return
-    }
     const action = KEY_ACTIONS[event.code]
     if (!action) return
     // Sinon les flèches font défiler la page pendant qu'on conduit.
@@ -316,6 +382,9 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
     keys[action] = true
   }
   function onKeyUp(event) {
+    if (event.code === heldPick) heldPick = null
+    // Un bouton resté actif après un clic (« Conduire ») s'activerait au relâchement d'Espace.
+    if (event.code === 'Space') event.preventDefault()
     const action = KEY_ACTIONS[event.code]
     if (action) keys[action] = false
   }
@@ -367,12 +436,15 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
     return KERB_SHAKE * Math.min(1, state.speed / 70) * (Math.sin(now * 0.09) + 0.6 * Math.sin(now * 0.173))
   }
 
-  function placeCarAndSun(shake = 0) {
+  // `lift` : hauteur de la voiture sur les crics, pendant un arrêt.
+  function placeCarAndSun(shake = 0, lift = 0) {
     const floor = floorAt(road, state)
     const ground = groundUnder(road, state)
-    rig.position.set(state.x, floor + Math.abs(shake) * 0.5, state.z)
+    rig.position.set(state.x, floor + Math.abs(shake) * 0.5 + lift, state.z)
+    if (contact) contact.mesh.position.y = CONTACT_HEIGHT - lift // l'ombre reste au sol
     // Cap, puis tangage (nez vers +x), puis roulis dans la pente.
     rig.rotation.set(Math.atan(ground?.left ?? 0), state.heading, Math.atan(ground?.forward ?? 0), 'YZX')
+    visuals.guide.update(state) // les flèches partent de la voiture
     placeSun(floor)
   }
 
@@ -380,11 +452,26 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
   // cela, les bords des ombres scintillent en roulant.
   function placeSun(floor) {
     sunDirection.set(visuals.sun.x, visuals.sun.y, visuals.sun.z)
-    const lead = shadows.half * SHADOWS.lead
-    focus.set(state.x + Math.cos(state.heading) * lead, floor, state.z - Math.sin(state.heading) * lead)
+    // Dans le tunnel de Monaco (et juste avant), la zone ombrée couvre toute la voûte : sinon le soleil éclaire
+    // l'intérieur au-delà de la zone qui suit la voiture.
+    // Sous la voûte, le ciel n'éclaire pas : lumière d'ambiance et appoint baissent en douceur (lib/tunnel.js).
+    const shade = tunnelLight(road, state.s)
+    skylight.intensity = ambiance.ambient.intensity * shade
+    fill.intensity = ambiance.fill * shade
+    const covered = tunnelShade(road, state.s, state.x, state.z)
+    const half = covered ? covered.half : shadows.half
+    if (sun.shadow.camera.right !== half) {
+      Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half })
+      sun.shadow.camera.updateProjectionMatrix()
+    }
+    if (covered) focus.set(covered.x, floor, covered.z)
+    else {
+      const lead = shadows.half * SHADOWS.lead
+      focus.set(state.x + Math.cos(state.heading) * lead, floor, state.z - Math.sin(state.heading) * lead)
+    }
     lightRight.set(sunDirection.z, 0, -sunDirection.x).normalize()
     lightUp.crossVectors(sunDirection, lightRight)
-    const texel = (shadows.half * 2) / shadows.map
+    const texel = (half * 2) / shadows.map
     for (const axis of [lightRight, lightUp]) {
       const along = focus.dot(axis)
       focus.addScaledVector(axis, Math.round(along / texel) * texel - along)
@@ -466,7 +553,7 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
       sectors: sectorsView(),
       recoveries: state.recoveries,
       race: raceView(),
-      tyre: { compound: state.tyre.compound, wear: state.tyre.wear, age: tyreAge(road, state), next: state.nextCompound },
+      tyre: { compound: state.tyre.compound, wear: state.tyre.wear, age: tyreAge(road, state), next: state.nextCompound, choosing: tyreMenu > 0, picked: now < pickedUntil },
       pit: pitView(),
     })
   }
@@ -514,8 +601,16 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
     restart() {
       if (active) restart()
     },
+    // Livrée de la voiture (lib/liveries.js) : les stands prennent ses couleurs, même en pleine conduite.
+    setTeam(livery) {
+      colours = teamKit(livery)
+      visuals?.setColours(colours)
+    },
     setNextTyre(compound) {
       if (active) pickTyre(compound)
+    },
+    toggleTyreMenu() {
+      if (active && canChooseTyre()) setTyreMenu(tyreMenu > 0 ? 0 : TYRE_MENU.seconds)
     },
     start() {
       if (active) return
@@ -543,6 +638,7 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
       releaseInputs()
       audio.stop()
       wheels.reset()
+      wheels.setMounted(true)
       wheels.setCompound(null)
       fitted = null
       visuals.group.visible = false
@@ -569,13 +665,24 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
       state = stepDrive(road, state, input, dt)
       saveNewBest()
       const frameTime = Math.min(dt, DRIVE.maxStep)
-      showCompound() // un arrêt aux stands change la gomme en cours de route
-      visuals.pits.update(state, frameTime)
+      tyreMenu = canChooseTyre() ? Math.max(0, tyreMenu - frameTime) : 0 // sorti de la voie des stands, le choix se ferme
+      wheelSpots ??= wheels.spots(rig)
+      const stop = visuals.pits.update(state, frameTime, { still: calm?.matches, wheels: wheelSpots })
+      showCompound(stop.compound) // un arrêt aux stands change les roues en cours de route
+      wheels.setMounted(stop.mounted)
       wheels.update(state, frameTime)
       revs = soundRevs(revs, { phase: state.phase, rpm: state.rpm, gear: state.gear, throttle: input.throttle }, frameTime)
-      audio.update(engineSound({ rpm: revs, throttle: input.throttle, speed: state.speed, shifting: state.shift > 0 }))
+      const shifted = shiftOf(heardGear, state.gear, state.speed)
+      heardGear = state.gear
+      if (shifted) {
+        audio.shift(shifted)
+        downshiftAge = shifted === 'down' ? 0 : Infinity
+      }
+      const blip = downshiftBlip(downshiftAge)
+      downshiftAge += frameTime
+      audio.update(engineSound({ rpm: revs, throttle: input.throttle, speed: state.speed, shifting: state.shift > 0, blip }))
       const shake = bump(now)
-      placeCarAndSun(shake)
+      placeCarAndSun(shake, stop.lift)
       placeCamera(false, frameTime, shake)
       emitHud(now, false)
     },
@@ -584,6 +691,10 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
     },
     setSound(on) {
       audio.setMuted(!on)
+    },
+    setLine(on) {
+      showLine = Boolean(on)
+      if (visuals) visuals.guide.mesh.visible = showLine
     },
     // La boucle d'affichage s'arrête (onglet caché, scène hors écran) : le moteur se tait avec elle.
     setPaused: audio.setPaused,

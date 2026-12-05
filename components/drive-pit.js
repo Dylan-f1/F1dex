@@ -1,32 +1,34 @@
-// Voie des stands à l'écran : revêtement, lignes, muret, panneaux, emplacement du box avec son feu et ses mécaniciens.
-// La géométrie vient de lib/pit-lane.js : on touche le muret là où on le voit.
+// Voie des stands à l'écran : revêtement, lignes, muret, panneaux, emplacement du box avec ses bras, son feu et son
+// équipe. La géométrie vient de lib/pit-lane.js : on touche le muret là où on le voit.
 
 import { offsetPoint, pointAt, indexAt } from '@/lib/drive-track'
+import { LIFT, POSES, WHEEL_SPOTS, crewMode, crewTargets, idleTargets, stopFrame, STOP_TIMES } from '@/lib/pit-crew'
+import { playerGarage } from '@/lib/pit-garage'
 import { PIT_LANE, getPitLane, laneOuter, relOf } from '@/lib/pit-lane'
 import { PIT_RULES } from '@/lib/pit-stop'
 import { heightAt } from '@/lib/relief'
 import { createBatch } from './drive-batch'
+import { WHEEL, createCrew } from './drive-crew'
 import { asphaltTexture, concreteTexture, pitSignTexture } from './drive-textures'
 
 const ASPHALT_TILE = 6 // m
 const APRON = PIT_LANE.wall + PIT_LANE.wallHalf // m au-delà du bord : fin du dégagement en béton, début de la voie
 const BOX_LANE = 5.2 // m au-delà du bord : ligne entre la voie de circulation et les emplacements
 const SIGN_AHEAD = 70 // m avant l'entrée : panneau « STANDS »
-// Mécaniciens : à l'attente au bord des garages, puis aux quatre roues ([avant, droite] en mètres autour de la voiture).
-const CREW_WHEELS = [
-  [1.9, 1.75],
-  [1.9, -1.75],
-  [-1.7, 1.75],
-  [-1.7, -1.75],
-]
-const CREW_RUN = 5 // par seconde : rapidité avec laquelle ils rejoignent la voiture
+// Bras au-dessus de l'emplacement : hauteur, demi-longueur le long de la voie, écart des deux rails à son axe.
+const ARMS = { height: 3.35, ends: 3.3, rail: 1.25 }
+const MEET = 2.5 // m : l'équipe qui attend se décale d'autant, au plus, vers la voiture qui arrive
+const CREW_REACH = 250 // m : au-delà, l'équipe n'est plus dessinée
 const LAMP = { off: '#2a1210', busy: '#ff2a1c', go: '#36d44a' }
 const GO_SECONDS = 2.5 // feu vert après l'arrêt
 
 export function buildPit(THREE, road, resources) {
   const group = new THREE.Group()
   const lane = getPitLane(road)
-  if (!lane) return { group, update() {} }
+  if (!lane) {
+    const idle = (state) => ({ lift: 0, mounted: true, compound: state.tyre.compound })
+    return { group, update: idle, reset() {}, setColours() {} }
+  }
   const edge = road.width / 2
   const count = road.points.length
   const level = (index) => road.relief?.heights[index] ?? 0
@@ -96,6 +98,17 @@ export function buildPit(THREE, road, resources) {
     [edge, 0.014, white],
     [inner(rel), 0.014, white],
   ])
+  // Matières aux couleurs de l’écurie, changées sans reconstruire le décor.
+  const kitMain = material({ roughness: 0.6, emissive: '#2b303a', emissiveIntensity: 0.14 })
+  const kitAccent = material({ roughness: 0.6, emissive: '#c9ced6', emissiveIntensity: 0.14 })
+  const garage = playerGarage(road)
+  // De la voie au fond des garages : du béton, pas de l’herbe. Sous le bâtiment, il suit la pente de la route.
+  if (garage) {
+    ribbon(lane.building.from - road.spacing, lane.building.to + road.spacing, apron, () => [
+      [edge + PIT_LANE.width, 0.012, white],
+      [edge + PIT_LANE.width + PIT_LANE.buildingGap + 8.4, 0.012, white],
+    ])
+  }
   const grey = colour('#c9ccd2')
   ribbon(lane.entry, lane.exit, asphalt, (rel) => [
     [inner(rel), 0.016, grey],
@@ -161,7 +174,14 @@ export function buildPit(THREE, road, resources) {
   across(lane.box, boxNear, boxFar, 0.35, line) // repère d'arrêt
 
   const face = keep(new THREE.PlaneGeometry(1.8, 1.2).rotateY(-Math.PI / 2)) // visible des voitures qui arrivent
-  const materials = { metal: { material: metal, cast: true }, mark: { material: painted } }
+  const pale = flat({ roughness: 0.6, emissive: '#aeb4bd', emissiveIntensity: 0.28 }, 3)
+  const materials = {
+    metal: { material: metal, cast: true },
+    mark: { material: painted },
+    pale: { material: pale },
+    kitMain: { material: kitMain },
+    kitAccent: { material: kitAccent },
+  }
   const arrow = lane.side === 'right' ? '→' : '←'
   const signs = [
     ['stands', ['STANDS', arrow], lane.entry - SIGN_AHEAD, edge + 2.6],
@@ -177,72 +197,200 @@ export function buildPit(THREE, road, resources) {
     batch.add(name, face, origin, { x: -0.035, y: 1.75 })
   }
 
-  // Potence du feu : un mât au bord des garages, un bras au-dessus de l'emplacement.
-  const mast = edge + PIT_LANE.width + 0.5
-  const reach = mast - (edge + PIT_LANE.box)
-  const post = at(lane.box + 3.4, mast)
-  batch.box('metal', post, { w: 0.14, h: 3.9, d: 0.14, y: 1.75 }, steel)
-  batch.box('metal', post, { w: 0.14, h: 0.14, d: reach, y: 3.6, z: (-lane.sign * reach) / 2 }, steel)
-  batch.box('metal', post, { w: 0.3, h: 0.55, d: 1.3, y: 3.3, z: -lane.sign * reach }, dark)
-  // Trains de pneus prêts, contre le mât.
-  const tyre = keep(new THREE.CylinderGeometry(0.34, 0.34, 0.4, 14))
-  for (const [along, height] of [[-4.2, 0.2], [-4.2, 0.62], [-3.3, 0.2], [4.6, 0.2], [4.6, 0.62]]) {
-    batch.add('metal', tyre, at(lane.box + along, edge + PIT_LANE.width - 0.1), { y: height }, dark)
+  // Bras au-dessus de l'emplacement : deux mâts contre la façade (là où la voiture ne passe pas), deux traverses,
+  // deux rails d'où pendent les flexibles, et un bandeau aux couleurs de l'écurie qui porte le feu.
+  const boxAxis = edge + PIT_LANE.box
+  const mast = garage ? boxAxis + garage.facade - 0.1 : edge + PIT_LANE.width + 0.45
+  const reach = mast - (boxAxis - ARMS.rail - 0.15)
+  const { height: high, ends } = ARMS
+  for (const end of [-ends, ends]) {
+    const foot = at(lane.box + end, mast)
+    batch.box('metal', foot, { w: 0.16, h: high + 0.5, d: 0.16, y: (high - 0.3) / 2 }, steel)
+    batch.box('metal', foot, { w: 0.12, h: 0.14, d: reach, y: high, z: (-lane.sign * reach) / 2 }, steel)
+    batch.strut('metal', foot, 0, [high - 0.9, 0], [high, -lane.sign * 0.9], 0.08, steel)
+  }
+  for (const side of [-ARMS.rail, ARMS.rail]) {
+    batch.box('metal', at(lane.box, boxAxis + side), { w: ends * 2, h: 0.1, d: 0.14, y: high }, dark)
+  }
+  const fascia = at(lane.box + ends, boxAxis)
+  batch.box('kitMain', fascia, { w: 0.16, h: 0.42, d: ARMS.rail * 2 + 0.3, y: high - 0.2 }, white)
+  batch.box('kitAccent', fascia, { w: 0.17, h: 0.07, d: ARMS.rail * 2 + 0.3, y: high - 0.45 }, white)
+  batch.box('metal', fascia, { w: 0.12, h: 0.22, d: 1.2, y: high - 0.62 }, dark)
+  // Le sol clair des deux garages de la voiture, incliné comme la route, avec un filet de l’écurie au seuil.
+  if (garage) {
+    const sill = edge + PIT_LANE.box + garage.facade
+    const middle = lane.box + garage.centre
+    const span = garage.width
+    const tiltZ = Math.atan2(heightAt(road, middle + span / 2) - heightAt(road, middle - span / 2), span)
+    batch.box('pale', at(middle, sill + 3.2), { w: span, h: 0.02, d: 6.2, y: 0.01, tiltZ }, white)
+    batch.box('kitAccent', at(middle, sill + 0.71), { w: span, h: 0.012, d: 0.22, y: 0.026, tiltZ }, white)
   }
   batch.build(group, materials, resources)
 
-  const lampGeometry = keep(new THREE.BoxGeometry(0.1, 0.3, 1))
+  const lampGeometry = keep(new THREE.BoxGeometry(0.06, 0.14, 1.05))
   const lampMaterial = keep(new THREE.MeshBasicMaterial({ color: LAMP.off }))
   const lamp = new THREE.Mesh(lampGeometry, lampMaterial)
-  const head = at(lane.box + 3.4, edge + PIT_LANE.box)
-  lamp.position.set(head.x - Math.cos(head.rotation) * 0.2, head.y + 3.3, head.z + Math.sin(head.rotation) * 0.2)
-  lamp.rotation.y = head.rotation
+  lamp.position.set(fascia.x - Math.cos(fascia.rotation) * 0.08, fascia.y + high - 0.62, fascia.z + Math.sin(fascia.rotation) * 0.08)
+  lamp.rotation.y = fascia.rotation
   group.add(lamp)
 
-  // ---------------------------------------------------------------- Mécaniciens
-  const body = keep(new THREE.CylinderGeometry(0.24, 0.18, 0.75, 8))
-  const legs = keep(new THREE.CylinderGeometry(0.17, 0.2, 0.55, 8))
-  const helmet = keep(new THREE.IcosahedronGeometry(0.2, 1))
-  const suit = keep(new THREE.MeshStandardMaterial({ color: '#2b303a', roughness: 0.9 }))
-  const cap = keep(new THREE.MeshStandardMaterial({ color: '#d8dbe0', roughness: 0.6 }))
-  const crew = CREW_WHEELS.map((_, place) => {
-    const person = new THREE.Group()
-    for (const [geometry, surface, y] of [[legs, suit, 0.28], [body, suit, 0.92], [helmet, cap, 1.46]]) {
-      const mesh = new THREE.Mesh(geometry, surface)
-      mesh.position.y = y
-      mesh.castShadow = true
-      person.add(mesh)
-    }
-    const waiting = at(lane.box - 2.4 + place * 1.6, edge + PIT_LANE.width + 0.25)
-    person.position.set(waiting.x, waiting.y, waiting.z)
-    group.add(person)
-    return { person, waiting }
+  // ---------------------------------------------------------------- Équipe
+  const crew = createCrew(THREE, resources)
+  group.add(crew.group)
+  const waiting = garage && idleTargets(garage.facade, garage.centre, garage.garage)
+  const roadY = heightAt(road, lane.box)
+  // Du repère d'une voiture (`ahead` vers l'avant, `right` vers la droite) à la scène.
+  const toWorld = (frame, ahead, right) => ({
+    x: frame.x + ahead * Math.cos(frame.heading) + right * Math.sin(frame.heading),
+    z: frame.z - ahead * Math.sin(frame.heading) + right * Math.cos(frame.heading),
   })
+  // Un point de la scène vu de l'emplacement : { ahead (le long de la voie), inside (passé la façade) }.
+  function fromBox(x, z) {
+    const dx = x - garage.box.x
+    const dz = z - garage.box.z
+    const cos = Math.cos(garage.box.heading)
+    const sin = Math.sin(garage.box.heading)
+    return { ahead: dx * cos - dz * sin, inside: (dx * sin + dz * cos) * garage.garage > garage.facade }
+  }
+  // Sol sous les pieds : la voie, ou le sol du garage passé la façade.
+  function ground(x, z) {
+    const { ahead, inside } = fromBox(x, z)
+    return heightAt(road, lane.box + ahead) + (inside ? 0.02 : 0)
+  }
+  // Point devant un mécanicien, à `reach` mètres, à `up` mètres de ses pieds.
+  const hands = (figure, reach, up) => ({
+    x: figure.x + Math.cos(figure.yaw) * reach,
+    y: figure.y + up,
+    z: figure.z - Math.sin(figure.yaw) * reach,
+    yaw: figure.yaw,
+  })
+  const between = (from, to, share) => ({
+    x: from.x + (to.x - from.x) * share,
+    y: from.y + (to.y - from.y) * share,
+    z: from.z + (to.z - from.z) * share,
+    yaw: from.yaw + Math.atan2(Math.sin(to.yaw - from.yaw), Math.cos(to.yaw - from.yaw)) * share,
+  })
+
   let released = -Infinity // instant (s) de la fin du dernier arrêt
   let busy = false
   let clock = 0
+  let stop = null // { frame : la voiture à l'arrêt, removed : la gomme déposée }
+
+  // Après un arrêt, ce qu'un mécanicien tient ne disparaît qu'une fois rentré au garage.
+  function stillOut(place) {
+    const figure = crew.figure(place)
+    return stop !== null && figure !== undefined && !fromBox(figure.x, figure.z).inside
+  }
+
+  // Roues, pistolets, flexibles et crics, tenus par ceux qui s'en servent.
+  function equip(state, { mode, t, now, spots, origin, targets, still }) {
+    spots.forEach((wheel, index) => {
+      const side = Math.sign(wheel.z) || 1
+      const hub = { ...toWorld(origin, wheel.x, wheel.z), y: roadY + WHEEL.radius + now.lift, yaw: origin.heading }
+      // Une roue tenue se porte à plat devant soi, l'axe vers soi.
+      const held = (figure) => {
+        const spot = hands(crew.figure(figure), 0.5, 0.74)
+        return { ...spot, yaw: spot.yaw + Math.PI / 2 }
+      }
+      let old = null
+      let fresh = null
+      if (mode === 'release' || (mode === 'idle' && stillOut(index * 3 + 1))) old = held(index * 3 + 1)
+      else if (mode === 'service' && t >= STOP_TIMES.wheelsOff) old = between(hub, held(index * 3 + 1), now.oldOut)
+      if (mode === 'ready') fresh = held(index * 3 + 2)
+      else if (mode === 'service' && t < STOP_TIMES.wheelsOn) fresh = between(held(index * 3 + 2), hub, now.newIn)
+      crew.wheel(index, old, stop?.removed)
+      crew.wheel(index + 4, fresh, state.nextCompound)
+
+      const anchor = { ...toWorld(garage.box, wheel.x, side * ARMS.rail), y: roadY + high - 0.05 }
+      let gun = null
+      if (mode !== 'idle' || stillOut(index * 3)) {
+        const gunner = crew.figure(index * 3)
+        if (mode === 'service' && now.gun) {
+          const nut = toWorld(origin, wheel.x, wheel.z + side * (WHEEL.width / 2 + 0.2))
+          const shake = still ? 0 : (Math.random() - 0.5) * 0.014
+          gun = { x: nut.x + shake, y: hub.y + shake, z: nut.z - shake, yaw: gunner.yaw }
+        } else if (mode === 'service' && t >= STOP_TIMES.gunsDone) {
+          // Le bras droit levé : fini.
+          gun = hands(gunner, 0.06, 1.72)
+          gun.x += Math.sin(gunner.yaw) * 0.25
+          gun.z += Math.cos(gunner.yaw) * 0.25
+        } else gun = hands(gunner, 0.42, 0.66)
+      }
+      crew.gun(index, gun)
+      crew.hose(index, anchor, gun ?? { x: anchor.x, y: anchor.y - 0.95, z: anchor.z })
+    })
+    const ends = [spots[0].x + 0.85, spots[spots.length - 1].x - 0.85]
+    ends.forEach((end, index) => {
+      const place = spots.length * 3 + index
+      if (mode === 'idle' && !stillOut(place)) {
+        crew.jack(index, null)
+        return
+      }
+      const handle = hands(crew.figure(place), 0.48, 0.82 - (now.lift / LIFT) * 0.3)
+      const tip =
+        targets[place].pose === POSES.lever
+          ? { ...toWorld(origin, end, 0), y: roadY + 0.2 + now.lift }
+          : hands(crew.figure(place), 1.5, 0.12)
+      crew.jack(index, handle, tip)
+    })
+    crew.flush()
+  }
 
   return {
     group,
-    // À chaque image : le feu et les mécaniciens suivent l'arrêt en cours.
-    update(state, dt) {
+    setColours({ main, accent }) {
+      for (const [surface, colour_] of [[kitMain, main], [kitAccent, accent]]) {
+        surface.color.set(colour_)
+        surface.emissive.set(colour_)
+      }
+      crew.setColours({ main, accent })
+    },
+    // Nouvelle course : l'équipe repart du garage.
+    reset() {
+      released = -Infinity
+      busy = false
+      stop = null
+      crew.reset()
+    },
+    // À chaque image : le feu et l'équipe suivent l'arrêt en cours. `wheels` : places des roues dans le repère de la
+    // voiture. Renvoie ce que la voiture doit montrer : { lift (m), mounted (roues posées), compound (leur gomme) }.
+    update(state, dt, { still = false, wheels = WHEEL_SPOTS } = {}) {
       clock += dt
       const servicing = state.pit.service > 0
+      const t = servicing ? PIT_RULES.service - state.pit.service : 0
       if (busy && !servicing) released = clock
       busy = servicing
       lampMaterial.color.set(servicing ? LAMP.busy : clock - released < GO_SECONDS ? LAMP.go : LAMP.off)
-      const share = 1 - Math.exp(-CREW_RUN * dt)
-      const cos = Math.cos(state.heading)
-      const sin = Math.sin(state.heading)
-      crew.forEach(({ person, waiting }, place) => {
-        const [ahead, right] = CREW_WHEELS[place]
-        const x = servicing ? state.x + ahead * cos + right * sin : waiting.x
-        const z = servicing ? state.z - ahead * sin + right * cos : waiting.z
-        person.position.x += (x - person.position.x) * share
-        person.position.z += (z - person.position.z) * share
-        person.position.y = waiting.y
-        person.scale.y = servicing ? 0.75 : 1 // accroupis pour changer les roues
-      })
+      if (servicing) stop = { frame: { x: state.x, z: state.z, heading: state.heading }, removed: state.tyre.compound }
+      const mode = crewMode(state.pit, lane.box - relOf(road, state.s), clock - released)
+      const now = stopFrame(mode === 'service' ? t : mode === 'release' ? PIT_RULES.service : 0)
+      const shown = servicing
+        ? { lift: now.lift, mounted: now.mounted, compound: now.fresh ? state.nextCompound : state.tyre.compound }
+        : { lift: 0, mounted: true, compound: state.tyre.compound }
+      if (!garage) return shown
+      crew.group.visible = Math.hypot(state.x - garage.box.x, state.z - garage.box.z) < CREW_REACH
+      if (!crew.group.visible) {
+        crew.reset()
+        return shown
+      }
+      const spots = wheels.length === 4 ? wheels : WHEEL_SPOTS
+      let origin = mode === 'service' || mode === 'release' ? stop.frame : garage.box
+      if (mode === 'ready') {
+        // La voiture n'arrive pas forcément dans l'axe : l'équipe se place sur sa ligne.
+        const aside = (state.x - origin.x) * Math.sin(origin.heading) + (state.z - origin.z) * Math.cos(origin.heading)
+        origin = { ...toWorld(origin, 0, Math.max(-MEET, Math.min(MEET, aside))), heading: origin.heading }
+      }
+      const local = mode === 'idle' ? waiting : crewTargets(spots, mode, t, garage.garage, lane.box - relOf(road, state.s))
+      const targets = local.map(({ x, z, face, pose, quick }) => ({ ...toWorld(origin, x, z), yaw: origin.heading + face, pose, quick }))
+      if (mode === 'idle') {
+        // Les porteurs rentrent avec la roue déposée dans les bras.
+        for (let wheel = 0; wheel < spots.length; wheel += 1) {
+          if (stillOut(wheel * 3 + 1)) targets[wheel * 3 + 1].pose = POSES.carry
+        }
+      }
+      crew.update(targets, dt, still, ground)
+      equip(state, { mode, t, now, spots, origin, targets, still })
+      return shown
     },
   }
 }

@@ -1,12 +1,40 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildDriveTrack, chooseNextTyre, createDriveState, raceStints, resetToTrack, tyreAge } from '../lib/car-drive.js'
+import { buildDriveTrack, chooseNextTyre, createDriveState, pointAt, raceStints, resetToTrack, surfaceAt, tyreAge } from '../lib/car-drive.js'
+import { getFeatures } from '../lib/circuit-features.js'
 import { SURFACES, createCarState, stepCar } from '../lib/car-physics.js'
-import { COMPOUND_IDS, addWear, suggestedNext, tyreGrip, tyreLife, wearStress } from '../lib/tyres.js'
+import { TYRES } from '../lib/constants.js'
+import { COMPOUND_IDS, TYRE_MENU, addWear, suggestedNext, tyreChoiceOpen, tyreGrip, tyreKey, tyreLife, wearStress } from '../lib/tyres.js'
 import { followCentreLine, run } from './pit-pilot.js'
 import { makePilot } from './pilot.js'
 
 const road = buildDriveTrack()
+const press = (open, key, repeat = false) => tyreKey(open, { key, repeat })
+
+test('les lettres du clavier sont celles affichées sur les pneus', () => {
+  assert.deepEqual(Object.values(TYRE_MENU.letters).sort(), [...COMPOUND_IDS].sort())
+  for (const [letter, id] of Object.entries(TYRE_MENU.letters)) assert.equal(TYRES[id].letter, letter.toUpperCase(), id)
+})
+
+test('H, M ou S choisissent la gomme à tout moment, majuscule ou non, choix ouvert ou non', () => {
+  for (const open of [false, true]) {
+    assert.deepEqual(press(open, 'h'), { pick: 'HARD' })
+    assert.deepEqual(press(open, 'M'), { pick: 'MEDIUM' })
+    assert.deepEqual(press(open, 's'), { pick: 'SOFT' })
+  }
+})
+
+test('Échap ferme le choix ouvert ; sinon, comme les autres touches, il revient à la conduite', () => {
+  assert.deepEqual(press(true, 'Escape'), { close: true })
+  assert.equal(press(false, 'Escape'), null)
+  for (const open of [false, true]) {
+    for (const key of ['p', 'z', 'q', 'd', 'r', 'ArrowDown', ' ', '1']) assert.equal(press(open, key), null, key)
+  }
+})
+
+test('une touche qui se répète ne choisit pas une seconde fois', () => {
+  for (const key of ['h', 'm', 's']) assert.equal(press(false, key, true), null, key)
+})
 
 test('à neuf : le medium vaut exactement la voiture sans usure, le tendre accroche plus, le dur moins', () => {
   assert.deepEqual(COMPOUND_IDS, ['SOFT', 'MEDIUM', 'HARD'])
@@ -90,6 +118,56 @@ test('le train s’use en roulant, davantage sur un tendre que sur un dur', () =
   assert.equal(still.tyre.wear, 0, 'à l’arrêt, pas d’usure')
 })
 
+test('herbe et gravier ajoutent de l’usure, quelle que soit la longueur de la course ; asphalte et vibreurs non', () => {
+  for (const life of [3000, 90000]) {
+    const on = (surface) => addWear(0, 100, life, 1, surface)
+    assert.equal(on('kerb'), on('asphalt'))
+    assert.ok(Math.abs(on('grass') - on('asphalt') - 0.05) < 1e-9, 'herbe : 5 % aux 100 m')
+    assert.ok(Math.abs(on('gravel') - on('asphalt') - 0.1) < 1e-9, 'gravier : 10 % aux 100 m')
+  }
+})
+
+test('une sortie de piste use bien plus le train que la même distance sur l’asphalte', () => {
+  const features = getFeatures(road)
+  const edge = road.width / 2
+  // La voiture après 0,4 s en roue libre depuis cet endroit ; null si elle y heurte un obstacle (remise en piste).
+  const coast = (s, offset) => {
+    const point = pointAt(road, s)
+    const state = {
+      ...createDriveState(road, { lights: false, raceLaps: 20 }),
+      x: point.x + Math.sin(point.heading) * offset,
+      z: point.z + Math.cos(point.heading) * offset,
+      heading: point.heading,
+      s,
+      offset,
+      u: 30,
+      gear: 3,
+    }
+    const after = run(road, state, { throttle: 0, brake: 0, steer: 0 }, 0.4)
+    return after.recoveries === state.recoveries ? after : null
+  }
+  // Premier endroit dégagé du circuit offrant ce sol à côté de la piste.
+  const offTrack = (kind) => {
+    for (let index = 0; index < road.points.length; index += 3) {
+      for (const [side, sign] of [['right', 1], ['left', -1]]) {
+        if (kind === 'gravel' && features.gravel[side][index] < 6) continue
+        const offset = sign * (edge + (kind === 'gravel' ? 4 : 2.5))
+        const s = road.cumulative[index]
+        if (surfaceAt(road, s, offset).kind !== kind) continue
+        const after = coast(s, offset)
+        if (after && after.surface === kind) return { s, wear: after.tyre.wear }
+      }
+    }
+    return null
+  }
+  for (const kind of ['grass', 'gravel']) {
+    const found = offTrack(kind)
+    assert.ok(found, `pas de ${kind} dégagé sur le circuit fictif`)
+    const asphalt = coast(found.s, 0).tyre.wear
+    assert.ok(found.wear > asphalt * 5, `${kind} : ${found.wear.toFixed(4)} contre ${asphalt.toFixed(4)}`)
+  }
+})
+
 test('course : au dernier tour le drapeau tombe, le chrono, les tours et l’usure s’arrêtent', () => {
   let state = createDriveState(road, { lights: false, raceLaps: 2 })
   state = followCentreLine(road, state, 4, road.length + 40)
@@ -135,4 +213,14 @@ test('une remise en piste annule l’arrêt en cours sans toucher aux pneus', ()
   const back = resetToTrack(road, state)
   assert.equal(back.pit.service, 0)
   assert.deepEqual(back.tyre, state.tyre)
+})
+
+test("le choix des pneus n'est ouvert que dans la voie des stands, avant l'arrêt", () => {
+  const lane = { inLane: true, served: false, service: 0 }
+  assert.equal(tyreChoiceOpen(lane), true)
+  assert.equal(tyreChoiceOpen({ ...lane, inLane: false }), false, 'sur la piste, S freine')
+  assert.equal(tyreChoiceOpen({ ...lane, service: 1.2 }), false, "pendant l'arrêt")
+  assert.equal(tyreChoiceOpen({ ...lane, served: true }), false, 'pneus déjà montés')
+  assert.equal(tyreChoiceOpen(lane, true), false, 'course finie')
+  assert.equal(tyreChoiceOpen(null), false, 'circuit sans voie des stands')
 })

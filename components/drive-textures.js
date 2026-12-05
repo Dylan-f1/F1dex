@@ -148,6 +148,32 @@ function concrete() {
   })
 }
 
+// Mur de soutènement en pierre de taille (Monaco) : quatre assises de blocs clairs décalés, joints sombres, grain.
+// Répété tous les 3 m : une assise fait donc environ 0,75 m.
+function masonry() {
+  const noise = createNoise('pierre')
+  const random = seededRandom('pierre-blocs')
+  const courses = 4
+  const blocks = Array.from({ length: courses }, () => {
+    const count = 2 + Math.floor(random() * 2)
+    return { count, shift: random(), tones: Array.from({ length: count + 1 }, () => random()) }
+  })
+  return drawing('pierre', 256, 256, function* (context, width, height) {
+    yield* paintPixels(context, width, height, (u, v) => {
+      const course = Math.min(courses - 1, Math.floor(v * courses))
+      const row = blocks[course]
+      const along = (((u + row.shift / row.count) % 1) + 1) % 1
+      const block = Math.floor(along * row.count)
+      const edgeU = Math.min(along * row.count - block, block + 1 - along * row.count)
+      const edgeV = Math.min(v * courses - course, course + 1 - v * courses)
+      const joint = Math.min(edgeU / row.count * 12, edgeV * 12) < 0.22 ? 1 : 0
+      const tone = 0.82 + row.tones[block] * 0.2 + (fbm(noise, u * 6, v * 6, 4, 6) - 0.5) * 0.2 + (noise(u * 160, v * 160, 160) - 0.5) * 0.08
+      const value = joint ? 118 : 218 * tone
+      return [value, value - 4, value - 14]
+    })
+  })
+}
+
 // Bouquet de feuilles sur fond transparent : plusieurs de ces plans, orientés au hasard, font un feuillage.
 function leaves() {
   const random = seededRandom('feuilles')
@@ -235,6 +261,49 @@ function tyres() {
       for (let groove = 0; groove < width; groove += 8) context.fillRect(groove, top + 14, 3, 16)
     }
   })
+}
+
+// Écran de télémétrie vu de loin : courbes et barres sur fond sombre, sans texte (rien à lire, rien d'inventé).
+export function pitScreenTexture(THREE) {
+  return canvasTexture(
+    THREE,
+    'ecran-stands',
+    256,
+    150,
+    (context, width, height) => {
+      context.fillStyle = '#0a0f18'
+      context.fillRect(0, 0, width, height)
+      context.strokeStyle = '#1e2a3d'
+      context.lineWidth = 1
+      for (let y = 18; y < height; y += 22) {
+        context.beginPath()
+        context.moveTo(0, y)
+        context.lineTo(width, y)
+        context.stroke()
+      }
+      ;[
+        ['#5fd0ff', 30, 17, 0.11],
+        ['#ffd100', 64, 12, 0.07],
+        ['#f2f4f8', 92, 9, 0.16],
+      ].forEach(([colour, base, swing, pace], trace) => {
+        context.strokeStyle = colour
+        context.lineWidth = 2.5
+        context.beginPath()
+        for (let x = 6; x <= width - 6; x += 4) {
+          const y = base + Math.sin(x * pace + trace * 2) * swing * Math.cos(x * 0.023 + trace)
+          if (x === 6) context.moveTo(x, y)
+          else context.lineTo(x, y)
+        }
+        context.stroke()
+      })
+      for (let bar = 0; bar < 14; bar += 1) {
+        const level = 8 + ((bar * 37) % 26)
+        context.fillStyle = bar % 5 === 3 ? '#b138dd' : '#3d6ea8'
+        context.fillRect(8 + bar * 17.5, height - 6 - level, 11, level)
+      }
+    },
+    { repeat: false },
+  )
 }
 
 // Panneau de la voie des stands : une ou deux lignes en gros, blanc sur fond sombre.
@@ -329,20 +398,127 @@ function contact() {
   )
 }
 
+// Une travée d'étage d'un immeuble de rue (3,2 m sur 3,2 m) : enduit clair, fenêtre à volets, appui de pierre. L'enduit
+// est presque blanc : la couleur de chaque immeuble vient de la couleur des sommets, les volets en sont la version sombre.
+function facade() {
+  const noise = createNoise('enduit')
+  return drawing('facade', 256, 256, function* (context, width, height) {
+    yield* paintPixels(context, width, height, (u, v) => {
+      const patch = fbm(noise, u * 3, v * 3, 4, 3)
+      const grain = noise(u * 128, v * 128, 128)
+      // Un peu plus sombre sous l'appui et vers le bas de la travée : l'eau a coulé.
+      const value = 236 + (patch - 0.5) * 26 + (grain - 0.5) * 12 - v * 10
+      return [value, value - 1, value - 4]
+    })
+    // Corniche de l'étage.
+    context.fillStyle = 'rgba(70,60,48,0.22)'
+    context.fillRect(0, height - 6, width, 6)
+    context.fillStyle = 'rgba(255,255,255,0.35)'
+    context.fillRect(0, 0, width, 3)
+    // Volets : deux battants à lames, dans la teinte de l'enduit assombrie.
+    for (const x of [46, 178]) {
+      context.fillStyle = 'rgba(40,36,30,0.58)'
+      context.fillRect(x, 44, 32, 150)
+      context.strokeStyle = 'rgba(255,255,255,0.18)'
+      context.lineWidth = 1.2
+      for (let slat = 50; slat < 192; slat += 7) {
+        context.beginPath()
+        context.moveTo(x + 2, slat)
+        context.lineTo(x + 30, slat)
+        context.stroke()
+      }
+    }
+    // Fenêtre : cadre, vitre qui reflète le ciel, croisillon.
+    context.fillStyle = '#f2eee4'
+    context.fillRect(80, 38, 96, 160)
+    const glass = context.createLinearGradient(0, 46, 0, 190)
+    glass.addColorStop(0, '#5e7487')
+    glass.addColorStop(1, '#222d38')
+    context.fillStyle = glass
+    context.fillRect(88, 46, 80, 144)
+    context.fillStyle = 'rgba(255,255,255,0.14)'
+    context.beginPath()
+    context.moveTo(88, 46)
+    context.lineTo(128, 46)
+    context.lineTo(88, 120)
+    context.fill()
+    context.fillStyle = '#f2eee4'
+    context.fillRect(124, 46, 8, 144)
+    context.fillRect(88, 106, 80, 7)
+    // Appui de pierre et son ombre.
+    context.fillStyle = '#cfc9ba'
+    context.fillRect(72, 198, 112, 10)
+    context.fillStyle = 'rgba(40,34,26,0.3)'
+    context.fillRect(72, 208, 112, 6)
+  })
+}
+
+// Rez-de-chaussée : soubassement de pierre et grande ouverture voûtée (porte, vitrine ou arcade).
+function shop() {
+  const noise = createNoise('soubassement')
+  return drawing('rez', 256, 256, function* (context, width, height) {
+    yield* paintPixels(context, width, height, (u, v) => {
+      const patch = fbm(noise, u * 3, v * 3, 4, 3)
+      const grain = noise(u * 128, v * 128, 128)
+      const value = 214 + (patch - 0.5) * 30 + (grain - 0.5) * 14
+      return [value, value - 2, value - 7]
+    })
+    context.fillStyle = 'rgba(60,50,40,0.16)'
+    for (let course = 32; course < height; course += 32) context.fillRect(0, course, width, 2)
+    context.fillStyle = '#f2eee4'
+    context.beginPath()
+    context.moveTo(40, 256)
+    context.lineTo(40, 96)
+    context.arc(128, 96, 88, Math.PI, 0)
+    context.lineTo(216, 256)
+    context.fill()
+    context.fillStyle = '#2a2622'
+    context.beginPath()
+    context.moveTo(52, 256)
+    context.lineTo(52, 98)
+    context.arc(128, 98, 76, Math.PI, 0)
+    context.lineTo(204, 256)
+    context.fill()
+    const light = context.createLinearGradient(0, 120, 0, 256)
+    light.addColorStop(0, 'rgba(214,170,98,0)')
+    light.addColorStop(1, 'rgba(214,170,98,0.5)')
+    context.fillStyle = light
+    context.fillRect(60, 120, 136, 136)
+    context.fillStyle = 'rgba(40,34,26,0.3)'
+    context.fillRect(0, 0, width, 5)
+  })
+}
+
 const once = { repeat: false }
 export const asphaltTexture = (THREE) => toTexture(THREE, asphalt())
 export const grassTexture = (THREE) => toTexture(THREE, grass())
 export const gravelTexture = (THREE) => toTexture(THREE, gravel())
 export const concreteTexture = (THREE) => toTexture(THREE, concrete())
+export const masonryTexture = (THREE) => toTexture(THREE, masonry())
 export const leafTexture = (THREE) => toTexture(THREE, leaves(), once)
 export const needleTexture = (THREE) => toTexture(THREE, needles(), once)
 export const fenceTexture = (THREE) => toTexture(THREE, fence())
 export const tyreStackTexture = (THREE) => toTexture(THREE, tyres())
 export const contactTexture = (THREE) => toTexture(THREE, contact(), once)
+// Eau du port : bleu-vert profond, rides douces et quelques éclats clairs. Répétée tous les 30 m environ.
+function water() {
+  const noise = createNoise('eau')
+  return drawing('eau', 256, 256, function* (context, width, height) {
+    yield* paintPixels(context, width, height, (u, v) => {
+      const warp = fbm(noise, u * 3 + 5, v * 3 + 9, 3, 3)
+      const ripple = fbm(noise, u * 8 + warp * 8, v * 14 + warp * 8, 4, 8)
+      const glint = Math.max(0, ripple - 0.6) * 2.6
+      return [34 + ripple * 34 + glint * 90, 98 + ripple * 52 + glint * 80, 124 + ripple * 48 + glint * 60]
+    })
+  })
+}
+export const waterTexture = (THREE) => toTexture(THREE, water())
+export const facadeTexture = (THREE) => toTexture(THREE, facade())
+export const shopTexture = (THREE) => toTexture(THREE, shop())
 
 // Préparation au repos de ces dessins, tranche par tranche : le premier « Conduire » n'a plus à les peindre.
 export function* textureWarmUps() {
-  for (const make of [asphalt, grass, gravel, concrete, leaves, needles, fence, tyres, contact]) {
+  for (const make of [asphalt, grass, gravel, concrete, masonry, leaves, needles, fence, tyres, contact, facade, shop, water]) {
     yield* make().steps
     yield
   }

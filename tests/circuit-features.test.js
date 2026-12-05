@@ -5,6 +5,7 @@ import { KERB_WIDTH, getFeatures } from '../lib/circuit-features.js'
 import { DRIVE, buildCircuitTrack, buildDriveTrack, createDriveState, stepDrive, surfaceAt } from '../lib/car-drive.js'
 import { offsetPoint, pointAt, signedOffset } from '../lib/drive-track.js'
 import { SURFACES } from '../lib/car-physics.js'
+import { getPitLane, relOf } from '../lib/pit-lane.js'
 import { buildTrack } from '../lib/track.js'
 
 const circuits = JSON.parse(readFileSync(new URL('./fixtures/circuits.json', import.meta.url), 'utf8'))
@@ -67,7 +68,7 @@ test('sur les vrais circuits, aucun mur ni gravier ne passe sur un autre tronço
           const gap = Math.abs(other - index)
           if (Math.min(gap, count - gap) <= clear) continue
           const distance = Math.hypot(road.points[other].x - spot.x, road.points[other].z - spot.z)
-          assert.ok(distance >= road.width / 2 + 3, `${name} : mur à ${distance.toFixed(1)} m d'un autre tronçon (échantillon ${index})`)
+          assert.ok(distance >= road.width / 2 + (features.street ? 0.7 : 3), `${name} : mur à ${distance.toFixed(1)} m d'un autre tronçon (échantillon ${index})`)
         }
       }
     }
@@ -134,4 +135,25 @@ test('un vibreur ne supprime pas le tour, quatre roues dehors si', () => {
   })
   assert.equal(stepDrive(fictive, place(edge + DRIVE.trackLimitMargin - 0.3), IDLE, 1 / 60).lapValid, true)
   assert.equal(stepDrive(fictive, place(edge + DRIVE.trackLimitMargin + 0.4), IDLE, 1 / 60).lapValid, false)
+})
+
+test('à Monaco, la glissière longe la piste des deux côtés sans trou, sauf le long de la voie des stands', () => {
+  // Un trou dans l'épingle laissait la voiture sortir derrière la glissière : là où un autre tronçon est tout près, la
+  // glissière se rapproche de la piste au lieu de disparaître.
+  const road = circuit('monaco')
+  const features = getFeatures(road)
+  const lane = getPitLane(road)
+  const pitSide = lane.side
+  for (const side of ['left', 'right']) {
+    road.points.forEach((_, index) => {
+      if (features.wall[side][index] > 0) return
+      const rel = relOf(road, road.cumulative[index])
+      const alongPits = side === pitSide && rel >= lane.entry - 30 && rel <= lane.exit + 30
+      assert.ok(alongPits, `trou de glissière ${side} à s = ${Math.round(road.cumulative[index])}`)
+    })
+  }
+  const edge = road.width / 2
+  for (const side of ['left', 'right']) {
+    for (const offset of features.wall[side]) assert.ok(offset === 0 || offset >= edge + 0.8, 'glissière sur la piste')
+  }
 })

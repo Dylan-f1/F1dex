@@ -17,7 +17,7 @@ const PAD_CLASS =
 const LIGHTS = [0, 1, 2, 3, 4]
 
 // `lowPads` : le bandeau du bas est masqué (téléphone), les commandes tactiles descendent sous les pouces.
-export default function DriveHud({ hud, onTouch, onQuit, onNextTyre, onRestart, lowPads = false }) {
+export default function DriveHud({ hud, onTouch, onQuit, onNextTyre, onToggleTyres, onRestart, lowPads = false }) {
   if (!hud) return null
   const lapMessage = hud.laps > 0 ? `Tour ${hud.laps} terminé en ${formatLapTime(hud.lastLap)}${hud.lastLapValid ? '' : ', supprimé'}.` : ''
   return (
@@ -38,7 +38,7 @@ export default function DriveHud({ hud, onTouch, onQuit, onNextTyre, onRestart, 
             <div className="text-[12px] text-mute uppercase">Rapp.</div>
           </div>
         </div>
-        <TyreStatus hud={hud} />
+        <TyreStatus hud={hud} onToggle={onToggleTyres} />
         {!hud.onTrack && hud.surface !== 'kerb' && <Flag>{hud.surface === 'gravel' ? 'Gravier' : 'Hors piste'}</Flag>}
         {hud.notice && <Flag>{hud.notice}</Flag>}
         {hud.running && !hud.lapValid && <Flag>Tour supprimé</Flag>}

@@ -6,6 +6,7 @@ import { CAMERA_VIEWS } from '@/lib/car-camera'
 import { TYRES } from '@/lib/constants'
 import { countryNameFr } from '@/lib/format'
 import { liveryFor } from '@/lib/liveries'
+import { readLine, subscribeLine, writeLine } from '@/lib/line-preference'
 import { readSound, subscribeSound, writeSound } from '@/lib/sound-preference'
 import { COMPOUND_IDS, DEFAULT_COMPOUND } from '@/lib/tyres'
 import DriveHud from './DriveHud'
@@ -35,6 +36,7 @@ const REDUCED_MOTION = mediaStore('(prefers-reduced-motion: reduce)', true)
 // Téléphone : écran tactile dont le petit côté fait moins de 600 px, en portrait comme en paysage.
 const PHONE = mediaStore('(pointer: coarse) and (max-width: 599px), (pointer: coarse) and (max-height: 599px)', false)
 const readSoundOnServer = () => true
+const readLineOnServer = () => false
 
 // Plein écran : l'API du navigateur quand elle existe, sinon (iPhone) un « plein cadre » qui couvre la page.
 const fullscreenElement = () => document.fullscreenElement ?? document.webkitFullscreenElement ?? null
@@ -62,6 +64,7 @@ export default function CarViewer({ teams, circuits = [] }) {
   const autoRotate = rotationChoice ?? !prefersReducedMotion
   const livery = useMemo(() => liveryFor(team), [team])
   const soundOn = useSyncExternalStore(subscribeSound, readSound, readSoundOnServer)
+  const lineOn = useSyncExternalStore(subscribeLine, readLine, readLineOnServer)
 
   // Circuit : '' = circuit fictif. Les tracés sont chargés à la demande (une fois chacun) ; la voiture ne change
   // de piste qu'une fois le nouveau tracé arrivé, pour ne pas redémarrer deux fois.
@@ -112,6 +115,7 @@ export default function CarViewer({ teams, circuits = [] }) {
     stopDriving,
     restartDriving,
     setNextTyre,
+    toggleTyreMenu,
     setTouch,
     goToView,
   } = useCarScene({
@@ -121,6 +125,7 @@ export default function CarViewer({ teams, circuits = [] }) {
     road,
     assist,
     sound: soundOn,
+    line: lineOn,
     race,
   })
   const pseudoFullscreen = pseudo === 'manual' || (pseudo === 'drive' && driving)
@@ -200,8 +205,8 @@ export default function CarViewer({ teams, circuits = [] }) {
     if (fullscreenElement()) exitNativeFullscreen()
   }, [driving])
 
-  // Pendant la conduite : F pour (dé)passer en plein écran, M pour couper ou remettre le son. Échap quitte aussi le
-  // plein cadre (sans API).
+  // Pendant la conduite : F pour (dé)passer en plein écran, V pour couper ou remettre le son, T pour la trajectoire.
+  // Échap quitte aussi le plein cadre (sans API).
   const toggleFullscreenRef = useRef(toggleFullscreen)
   useEffect(() => {
     toggleFullscreenRef.current = toggleFullscreen
@@ -212,10 +217,13 @@ export default function CarViewer({ teams, circuits = [] }) {
       if (event.code === 'KeyF' && driving) {
         event.preventDefault()
         toggleFullscreenRef.current()
-      } else if (driving && event.key?.toLowerCase() === 'm') {
-        // `key` et non `code` : sur un clavier AZERTY, la touche M n'est pas à la place du M américain.
+      } else if (driving && event.key?.toLowerCase() === 'v') {
+        // `key` et non `code` : la lettre, quelle que soit sa place sur le clavier.
         event.preventDefault()
         writeSound(!readSound())
+      } else if (driving && event.key?.toLowerCase() === 't') {
+        event.preventDefault()
+        writeLine(!readLine())
       } else if (event.code === 'Escape' && pseudoFullscreen) setPseudo(null)
     }
     // Phase de capture : Échap quitte aussi la conduite, ce qui re-rend le composant et retirerait cet écouteur avant
@@ -277,7 +285,7 @@ export default function CarViewer({ teams, circuits = [] }) {
             role="img"
             aria-label={
               driving
-                ? `Conduite de la monoplace ${team.name} sur ${activeCircuit ? `le circuit ${activeCircuit.name}` : 'une piste fictive'}. Flèches ou Z Q S D pour piloter, M pour le son, Échap pour quitter.`
+                ? `Conduite de la monoplace ${team.name} sur ${activeCircuit ? `le circuit ${activeCircuit.name}` : 'une piste fictive'}. Flèches ou Z Q S D pour piloter, S, flèche du bas ou Espace pour freiner, H, M ou S pour choisir les pneus dans la voie des stands, V pour le son, T pour la trajectoire, Échap pour quitter.`
                 : `Monoplace de F1 en 3D aux couleurs de ${team.name}. Glisser pour la faire tourner, molette pour s'approcher.`
             }
             // La scène ne dépasse jamais l'écran, et au garage elle laisse la place à la bande d'écuries (76 px).
@@ -304,13 +312,15 @@ export default function CarViewer({ teams, circuits = [] }) {
               onTouch={setTouch}
               onQuit={stopDriving}
               onNextTyre={setNextTyre}
+              onToggleTyres={toggleTyreMenu}
               onRestart={restartDriving}
               lowPads={isPhone}
             />
           )}
           {(driving || isFullscreen) && (
-            // En colonne : sur téléphone, il n'y a la place que d'un bouton entre les deux panneaux du tableau de bord.
-            <div className="absolute top-3 left-1/2 flex -translate-x-1/2 flex-col gap-1.5">
+            // En colonne sur écran étroit, où il n'y a la place que d'un bouton en largeur entre les panneaux du tableau
+            // de bord ; en ligne ailleurs, pour ne pas descendre jusqu'aux feux de départ.
+            <div className="absolute top-3 left-1/2 flex -translate-x-1/2 flex-col gap-1.5 min-[640px]:flex-row">
               <FrameButton
                 label={isFullscreen ? 'Quitter le plein écran' : 'Passer en plein écran'}
                 pressed={isFullscreen}
@@ -324,6 +334,16 @@ export default function CarViewer({ teams, circuits = [] }) {
                   pressed={soundOn}
                   onClick={() => writeSound(!soundOn)}
                   icon={`M4 9.5h3.5L13 5v14l-5.5-4.5H4z${soundOn ? 'M16.5 9a4.5 4.5 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11' : 'M16 9.5l5 5M21 9.5l-5 5'}`}
+                />
+              )}
+              {driving && (
+                // Deux flèches vers l'avant, violettes comme celles de la piste quand elles sont affichées.
+                <FrameButton
+                  label="Trajectoire"
+                  pressed={lineOn}
+                  onClick={() => writeLine(!lineOn)}
+                  className="aria-pressed:text-fastest"
+                  icon="M6 12l6-6 6 6M6 19l6-6 6 6"
                 />
               )}
             </div>
@@ -463,7 +483,10 @@ export default function CarViewer({ teams, circuits = [] }) {
             Plein écran{driving ? ' (F)' : ''}
           </button>
           <button type="button" className={`${BUTTON_CLASS} text-[14px]`} aria-pressed={soundOn} onClick={() => writeSound(!soundOn)}>
-            Son du moteur{driving ? ' (M)' : ''}
+            Son du moteur{driving ? ' (V)' : ''}
+          </button>
+          <button type="button" className={`${BUTTON_CLASS} text-[14px]`} aria-pressed={lineOn} onClick={() => writeLine(!lineOn)}>
+            Trajectoire{driving ? ' (T)' : ''}
           </button>
           <p role="status" className="basis-full text-[14px] text-mute">
             <span className="max-[1001px]:hidden">{circuitNotice}</span>
@@ -472,7 +495,7 @@ export default function CarViewer({ teams, circuits = [] }) {
         </div>
         <p className="mt-3 max-w-[70ch] text-[14px] text-mute max-[1001px]:max-w-[56ch]">
           {driving
-            ? 'Flèches ou Z Q S D pour piloter (sur écran tactile : joystick à gauche pour tourner, frein et gaz à droite), R pour revenir sur la piste, F pour le plein écran, M pour le son, Échap pour quitter. Tour supprimé si les quatre roues sortent de la piste. Stands : prends la route d’entrée ; la vitesse est limitée à 80 km/h, la voiture s’arrête seule au box et change de pneus. Choisis la gomme avec 1, 2, 3 ou les boutons. Le tendre accroche le plus et s’use le plus vite, le dur l’inverse ; l’usure est accélérée pour compter sur une course courte. Vibreurs, gravier (il freine fort), murs de pneus (ils te remettent sur la piste), tribunes, voie et bâtiment des stands, panneaux de freinage et arbres sont placés d’après la forme du tracé, pas d’après le vrai circuit. Secteurs : trois tiers égaux du tour, pas les secteurs officiels. Départ approximatif. Relief : altitude mesurée par OpenF1 sur les vrais circuits, inventée sur le circuit fictif ; lissée et sans dévers. Son du moteur synthétisé (sur iPhone, le mode silencieux le coupe sans doute aussi). Le braquage des roues avant est amplifié à l’écran pour rester visible.'
+            ? 'Flèches ou Z Q D pour piloter, flèche du bas ou Espace pour freiner (sur écran tactile : joystick à gauche pour tourner, frein et gaz à droite), R pour revenir sur la piste, F pour le plein écran, V pour le son, T pour afficher la trajectoire, des flèches devant la voiture qui rejoignent la bonne ligne (calculée d’après la forme du tracé, pas celle d’un vrai pilote ; elles n’indiquent pas les freinages et disparaissent dans la voie des stands), Échap pour quitter. Tour supprimé si les quatre roues sortent de la piste. Stands : prends la route d’entrée ; la vitesse est limitée à 80 km/h, la voiture s’arrête seule au box et change de pneus. Pour choisir la gomme du prochain arrêt, à tout moment : H (dur), M (medium) ou S (tendre), ou touche le panneau des pneus. Le tendre accroche le plus et s’use le plus vite, le dur l’inverse ; l’usure est accélérée pour compter sur une course courte, et rouler dans l’herbe ou le gravier abîme les pneus bien plus vite. Vibreurs, gravier (il freine fort), murs de pneus (ils te remettent sur la piste), tribunes, voie et bâtiment des stands, panneaux de freinage et arbres sont placés d’après la forme du tracé, pas d’après le vrai circuit. Secteurs : trois tiers égaux du tour, pas les secteurs officiels. Départ approximatif. Relief : altitude mesurée par OpenF1 sur les vrais circuits, inventée sur le circuit fictif ; lissée et sans dévers. Son du moteur synthétisé (sur iPhone, le mode silencieux le coupe sans doute aussi). Le braquage des roues avant est amplifié à l’écran pour rester visible.'
             : source === 'fallback'
               ? 'Le modèle 3D n’a pas pu être chargé : voici une monoplace stylisée construite en code, aux proportions d’une F1 de 2025. Ce n’est pas la reproduction d’une voiture précise.'
               : source === 'code'
@@ -560,14 +583,14 @@ function DriveButton({ driving, quitLabel, disabled, onClick, className }) {
 }
 
 // Bouton-icône posé sur la scène 3D.
-function FrameButton({ label, pressed, onClick, icon }) {
+function FrameButton({ label, pressed, onClick, icon, className = '' }) {
   return (
     <button
       type="button"
       aria-label={label}
       aria-pressed={pressed}
       onClick={onClick}
-      className={`flex size-10 touch-manipulation items-center justify-center bg-panel/90 text-ink select-none [-webkit-tap-highlight-color:transparent] hover:bg-ink hover:text-bg active:bg-ink active:text-bg pointer-coarse:size-11 ${FOCUS}`}
+      className={`flex size-10 touch-manipulation items-center justify-center bg-panel/90 text-ink select-none [-webkit-tap-highlight-color:transparent] hover:bg-ink hover:text-bg active:bg-ink active:text-bg pointer-coarse:size-11 ${FOCUS} ${className}`}
     >
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.2">
         <path d={icon} />

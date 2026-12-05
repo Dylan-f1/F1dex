@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ENGINE_SOUND, engineSound, soundRevs } from '../lib/engine-sound.js'
+import { DEFAULT_SOUND, DOWNSHIFT, ENGINE_SOUND, downshiftBlip, engineSound, pickSound, shiftOf, soundRevs } from '../lib/engine-sound.js'
+import { storedSwitch } from '../lib/stored-switch.js'
 
 const sound = (values) => engineSound({ rpm: 9000, throttle: 1, speed: 40, ...values })
 
@@ -37,10 +38,57 @@ test('les volumes restent entre 0 et 1', () => {
   for (const rpm of [0, 5000, 9000, 13000, 30000]) {
     for (const throttle of [-1, 0, 0.5, 1, 4]) {
       const values = engineSound({ rpm, throttle, speed: 400 })
-      for (const key of ['gain', 'turboGain', 'windGain']) {
+      for (const key of ['gain', 'turboGain', 'windGain', 'whineGain']) {
         assert.ok(values[key] >= 0 && values[key] <= 1, `${key} ${values[key]}`)
       }
     }
+  }
+})
+
+test('un rétrogradage donne un coup de gaz : plus fort, plus aigu et plus clair que le lever de pied', () => {
+  const coasting = sound({ rpm: 7800, throttle: 0 })
+  const blip = sound({ rpm: 7800, throttle: 0, shifting: true, blip: downshiftBlip(0) })
+  assert.ok(blip.gain > 1.8 * coasting.gain, `${blip.gain} contre ${coasting.gain}`)
+  assert.equal(blip.rpm, 7800 + DOWNSHIFT.overrev)
+  assert.ok(blip.frequency > 1.15 * coasting.frequency)
+  assert.ok(blip.cutoff > coasting.cutoff + 2000)
+})
+
+test('le coup de gaz est bref et retombe', () => {
+  assert.equal(downshiftBlip(0), 1)
+  assert.ok(downshiftBlip(0.12) > 0 && downshiftBlip(0.12) < 1)
+  assert.equal(downshiftBlip(DOWNSHIFT.length), 0)
+  assert.equal(downshiftBlip(Infinity), 0)
+  assert.ok(DOWNSHIFT.length < 0.25, 'deux rétrogradages de suite restent distincts')
+})
+
+test('seul un changement d’un rapport en roulant s’entend', () => {
+  assert.equal(shiftOf(4, 5, 60), 'up')
+  assert.equal(shiftOf(5, 4, 60), 'down')
+  assert.equal(shiftOf(5, 5, 60), null)
+  assert.equal(shiftOf(6, 1, 60), null, 'remise sur la piste')
+  assert.equal(shiftOf(2, 1, 0), null, 'à l’arrêt')
+})
+
+test('l’adresse choisit la version du son', () => {
+  assert.equal(pickSound('?son=1'), '1')
+  assert.equal(pickSound('?son=2&ciel=soir'), '2')
+  assert.equal(pickSound('?son=toString'), DEFAULT_SOUND)
+  assert.equal(pickSound(''), DEFAULT_SOUND)
+})
+
+test('un réglage à deux positions garde le choix, même sans stockage', () => {
+  for (const byDefault of [true, false]) {
+    const setting = storedSwitch('essai', byDefault)
+    let told = 0
+    const stop = setting.subscribe(() => (told += 1))
+    assert.equal(setting.read(), byDefault)
+    setting.write(!byDefault)
+    assert.equal(setting.read(), !byDefault)
+    assert.equal(told, 1)
+    stop()
+    setting.write(byDefault)
+    assert.equal(told, 1)
   }
 })
 

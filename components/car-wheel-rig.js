@@ -95,6 +95,21 @@ export function createWheelRig(THREE, mergeGeometries) {
       }
       return factory.resources()
     },
+    // Roues posées ou déposées (arrêt aux stands).
+    setMounted(on) {
+      for (const wheel of wheels) wheel.pivot.visible = on
+    },
+    // Place de chaque roue dans le repère de `frame` : [{ x, z, front }], l'avant d'abord, z croissant.
+    spots(frame) {
+      frame.updateMatrixWorld(true)
+      const point = new THREE.Vector3()
+      return wheels
+        .map(({ pivot, front }) => {
+          frame.worldToLocal(pivot.getWorldPosition(point))
+          return { x: point.x, z: point.z, front }
+        })
+        .sort((a, b) => Number(b.front) - Number(a.front) || a.z - b.z)
+    },
     // Couleur de la bande des pneus selon la gomme montée (voir car-wheel-geometry.js).
     setCompound: factory.setCompound,
     // Échelle appliquée au modèle, pour convertir les rayons en mètres.
