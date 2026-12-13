@@ -179,6 +179,7 @@ export function buildRoad(THREE, road, resources, around = null) {
 
   const gravelMaterial = surface({ map: texture(gravelTexture), roughness: 1 }, 1)
   const kerbMaterial = surface({ map: concrete, roughness: 0.7 }, 6)
+  const deckMaterial = surface({ map: concrete, roughness: 0.9 }, 3)
   const beltMaterial = surface({ roughness: 0.65 }, 0)
   // Mur de soutènement : pierre de taille dans une rue, béton sur un circuit.
   const wallMaterial = surface({ map: street ? texture(masonryTexture) : concrete }, 0)
@@ -234,6 +235,21 @@ export function buildRoad(THREE, road, resources, around = null) {
         const offset = column ? half + KERB_WIDTH + features.gravel[side][i] : half
         const spot = offsetPoint(road, i, sign * offset)
         return { x: spot.x, y: level(i) + 0.012, z: spot.z, u: spot.x / 3, v: spot.z / 3, colour: white }
+      },
+    })
+
+    // Dalle entre le bord revêtu (piste, vibreur ou gravier) et la glissière, au niveau de la piste : sans elle, un fossé
+    // s'ouvre là où le sol est plus bas (Monaco : 3 à 4 m par endroits, avec le vide visible entre l'asphalte et le mur). Hors ville, seulement où le sol est plus bas que la piste.
+    const deckColour = colour(street ? '#bdb9b0' : '#9b9d99')
+    band(THREE, group, resources, {
+      count,
+      columns: 2,
+      material: deckMaterial,
+      include: both((i) => walled(i) && wallAt(i) - pavedEdge(road, wrap(i), side) > 0.05 && (street || drop[wrap(i)] < -0.2)),
+      vertex(index, column) {
+        const i = wrap(index)
+        const spot = offsetPoint(road, i, sign * (column ? wallAt(i) : pavedEdge(road, i, side)))
+        return { x: spot.x, y: level(i) + 0.012, z: spot.z, u: spot.x / 3, v: spot.z / 3, colour: deckColour }
       },
     })
 
