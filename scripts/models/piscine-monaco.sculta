@@ -1,0 +1,15 @@
+units("m")
+# Stade nautique Rainier-III, emprise 46 x 36 m, origine au centre. x : le long de la piste ; y > 0 : côté piste ; z : haut.
+# Bassin 38 x 25 m (choix de Dylan 2026-12-12), creusé de 0,5 m dans la terrasse de pierre.
+terrace = box(46, 36, 0.6, z0=0) | cut(box(38, 25, 0.5, at=(-1, 1.7, 0.35))) | mat("pierre", color=(0.85, 0.83, 0.77), roughness=0.9)
+water = box(37.6, 24.6, 0.05, at=(-1, 1.7, 0.5)) | mat("eau", color=(0.24, 0.66, 0.78), roughness=0.15)
+lanes = box(36, 0.12, 0.04, at=(-1, -8.3, 0.55)) | array(6, (0, 4, 0)) | mat("ligne", color=(0.95, 0.95, 0.95), roughness=0.6)
+loungers = box(0.8, 2.0, 0.35, at=(-18, 16.2, 0.8)) | array(15, (2.2, 0, 0)) | mat("transat", color=(0.95, 0.95, 0.92), roughness=0.9)
+# Bâtiment bas blanc côté boulevard (y < 0), arcade ouverte vers le bassin, auvent.
+hall = box(40, 5, 4.2, at=(-1, -14.8, 2.7)) | cut(box(36, 2, 2.4, at=(-1, -13.3, 1.8))) | mat("mur", color=(0.93, 0.93, 0.91), roughness=0.8)
+canopy = box(40, 1.8, 0.25, at=(-1, -11.7, 4.1)) | mat("auvent", color=(0.97, 0.97, 0.96), roughness=0.7)
+# Tour de plongeoirs à 3, 5 et 10 m au bout du bassin.
+mast = box(1.0, 4, 10.4, at=(20.5, 1.7, 5.8)) | mat("beton", color=(0.80, 0.82, 0.81), roughness=0.9)
+p3 = box(2.6, 2.4, 0.3, at=(19.2, 1.7, 3.6)) | mat("plateforme", color=(0.80, 0.82, 0.81), roughness=0.9)
+p5 = box(3.2, 2.4, 0.3, at=(18.9, 1.7, 5.6)) | mat("plateforme", color=(0.80, 0.82, 0.81), roughness=0.9)
+p10 = box(4.0, 2.4, 0.3, at=(18.5, 1.7, 10.6)) | mat("plateforme", color=(0.80, 0.82, 0.81), roughness=0.9)

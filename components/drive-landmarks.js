@@ -1,5 +1,5 @@
 // Repères de Monaco : le Casino et ses tours à dôme, le Café de Paris et sa terrasse, les jardins avec leurs palmiers,
-// l'hôtel de l'épingle. Les emprises viennent de lib/monaco-landmarks.js (via getScenery, qui les passe aussi aux
+// l'hôtel de l'épingle, la piscine. Les emprises viennent de lib/monaco-landmarks.js (via getScenery, qui les passe aussi aux
 // collisions) ; ici on ne dessine que la forme. Silhouettes, étages et couleurs sont un jugement de Claude, pas des
 // relevés (photos `[À FOURNIR]`). Pièces réunies par matière (components/drive-batch.js), rien ne bouge.
 
@@ -15,6 +15,7 @@ import { facadeTexture, shopTexture } from './drive-textures'
 
 const REACH = 900 // m : au-delà (moins le rayon de la case), les repères ne sont plus dessinés
 const FOUNDATION = 0.6 // m sous le point le plus bas de l'emprise
+const POOL_MODEL_URL = '/models/piscine-monaco.glb'
 const BAY = 4.2 // m : largeur d'une travée et hauteur d'un étage des grands bâtiments
 const CREAM = '#e8dcc0'
 const STONE = '#cfc3a6'
@@ -74,6 +75,12 @@ export function buildLandmarks(THREE, road, resources) {
   const groundY = (x, z) => terrain?.surface(x, z) ?? 0
   const random = seededRandom(`reperes:${road.key}`)
   const batch = createBatch(THREE)
+  // Repères dont le modèle (.glb, fabriqué avec Sculta) remplace le dessin en code une fois chargé : le dessin en code reste
+  // affiché tant que le fichier n'est pas là, ou s'il ne charge pas. `site` : où poser le modèle (rempli par le dessin).
+  const swappable = (url, flat) => ({ url, flat, batch: createBatch(THREE), site: null, fallback: [], scene: null })
+  const poolModel = swappable(POOL_MODEL_URL, 'eau')
+  const casinoChoice = new URLSearchParams(window.location.search).get('casino') // essai de choix : A ou B, à retirer après le choix
+  const casinoModel = swappable(casinoChoice && casinoChoice !== 'C' ? `/models/casino-${casinoChoice}.glb` : null, null)
   const facade = facadeTexture(THREE)
   const shop = shopTexture(THREE)
   resources.push(facade, shop)
@@ -113,13 +120,13 @@ export function buildLandmarks(THREE, road, resources) {
   }
 
   // Corps d'un grand bâtiment : rez-de-chaussée voûté, étages à fenêtres, corniche. Renvoie l'altitude du haut.
-  function body(origin, { length, depth, floors, base, high, wall, offsetX = 0, offsetZ = 0, ground = 5.4 }) {
+  function body(origin, { length, depth, floors, base, high, wall, offsetX = 0, offsetZ = 0, ground = 5.4, into = batch }) {
     const groundFloor = high + ground
-    batch.box('shop', origin, { w: length, h: groundFloor - base, d: depth, x: offsetX, z: offsetZ, y: (base + groundFloor) / 2 }, wall, BAY)
+    into.box('shop', origin, { w: length, h: groundFloor - base, d: depth, x: offsetX, z: offsetZ, y: (base + groundFloor) / 2 }, wall, BAY)
     const upper = (floors - 1) * BAY
-    if (upper > 0) batch.box('facade', origin, { w: length, h: upper, d: depth, x: offsetX, z: offsetZ, y: groundFloor + upper / 2 }, wall, BAY)
+    if (upper > 0) into.box('facade', origin, { w: length, h: upper, d: depth, x: offsetX, z: offsetZ, y: groundFloor + upper / 2 }, wall, BAY)
     const top = groundFloor + upper
-    batch.box('paint', origin, { w: length + 0.8, h: 0.6, d: depth + 0.8, x: offsetX, z: offsetZ, y: top + 0.3 }, tone(STONE))
+    into.box('paint', origin, { w: length + 0.8, h: 0.6, d: depth + 0.8, x: offsetX, z: offsetZ, y: top + 0.3 }, tone(STONE))
     return top + 0.6
   }
 
@@ -130,30 +137,43 @@ export function buildLandmarks(THREE, road, resources) {
     const base = low - FOUNDATION
     const wall = tone(CREAM)
     const front = -depth / 2 // la façade principale regarde la piste
-    const roofTop = body(origin, { length, depth, floors: Math.max(3, floors - 3), base, high, wall })
+    // Le dessin en code va dans le lot de repli ; le socle (du sol le plus bas au niveau de la place) reste dans le lot
+    // principal, le modèle (qui commence à `high`) se pose dessus.
+    const b = casinoModel.batch
+    batch.box('paint', origin, { w: length - 0.4, h: high - base, d: depth - 0.4, y: (base + high) / 2 }, tone(STONE)) // un peu rentré : pas de face confondue avec celle du repli
+    casinoModel.site = { x, z, rotation, y: high }
+    const roofTop = body(origin, { length, depth, floors: Math.max(3, floors - 3), base, high, wall, into: b })
     // Toit de zinc à deux pans, bas : de loin, le Casino se reconnaît à sa toiture vert-de-gris autant qu'à ses dômes.
-    batch.add('roof', gable(THREE, length - 1, depth - 1, 5.4, resources), origin, { y: roofTop }, tone('#7d978c'))
+    b.add('roof', gable(THREE, length - 1, depth - 1, 5.4, resources), origin, { y: roofTop }, tone('#7d978c'))
     // Avant-corps central : fronton et grande marquise sur piliers.
     const centre = length * 0.3
-    batch.box('facade', origin, { w: centre, h: roofTop - high - 0.4 + 5, d: 6, x: 0, z: front - 2.6, y: (high + 5 + roofTop) / 2 }, tone(CREAM), BAY)
-    batch.add('roof', gable(THREE, centre, 6, 4.2, resources), origin, { x: 0, y: roofTop + 5, z: front - 2.6 }, tone(VERDIGRIS))
-    batch.box('paint', origin, { w: centre + 3, h: 0.5, d: 7.5, x: 0, z: front - 3.2, y: high + 5.6 }, tone(WHITE)) // marquise
+    b.box('facade', origin, { w: centre, h: roofTop - high - 0.4 + 5, d: 6, x: 0, z: front - 2.6, y: (high + 5 + roofTop) / 2 }, tone(CREAM), BAY)
+    b.add('roof', gable(THREE, centre, 6, 4.2, resources), origin, { x: 0, y: roofTop + 5, z: front - 2.6 }, tone(VERDIGRIS))
+    b.box('paint', origin, { w: centre + 3, h: 0.5, d: 7.5, x: 0, z: front - 3.2, y: high + 5.6 }, tone(WHITE)) // marquise
     for (let pillar = -3; pillar <= 3; pillar += 1) {
-      batch.box('paint', origin, { w: 0.9, h: 5.4, d: 0.9, x: (pillar * (centre - 2)) / 6, z: front - 6.4, y: high + 2.7 }, tone(WHITE))
+      b.box('paint', origin, { w: 0.9, h: 5.4, d: 0.9, x: (pillar * (centre - 2)) / 6, z: front - 6.4, y: high + 2.7 }, tone(WHITE))
     }
     // Deux tours coiffées d'un dôme et d'un lanternon, qui encadrent l'avant-corps et l'horloge (photo de la place,
     // Commons) : elles ne sont pas aux angles. Couleur des dômes : jugement de Claude.
+    if (casinoChoice === 'C') { // essai de choix : détails de la variante B refaits en code, sur le Casino actuel
+      b.box('paint', origin, { w: length - 0.4, h: 0.9, d: 0.3, z: front + 0.5, y: roofTop + 0.45 }, tone(STONE)) // balustrade
+      for (const side of [-1, 1]) b.box('paint', origin, { w: 0.3, h: 0.9, d: depth - 1, x: side * (length / 2 - 0.5), y: roofTop + 0.45 }, tone(STONE))
+      const clock = new THREE.CylinderGeometry(1.8, 1.8, 0.2, 24).rotateX(Math.PI / 2)
+      resources.push(clock)
+      b.add('paint', clock, origin, { x: 0, y: high + 16.2, z: front - 5.7 }, tone(WHITE))
+      for (const bay of [-7, 0, 7]) b.box('carglass', origin, { w: 3, h: 6.5, d: 0.1, x: bay, z: front - 5.65, y: high + 8.6 }, tone(CAR_GLASS))
+    }
     const towerX0 = centre / 2 + FORECOURT.tower / 2
     for (const side of [-1, 1]) {
       const tower = { w: FORECOURT.tower, d: FORECOURT.tower }
       const towerX = side * towerX0
       const towerZ = front + tower.d / 2
       const towerHeight = roofTop + 9 - base
-      batch.box('facade', origin, { w: tower.w, h: towerHeight, d: tower.d, x: towerX, z: towerZ, y: base + towerHeight / 2 }, tone(CREAM), BAY)
-      batch.box('paint', origin, { w: tower.w + 1.2, h: 0.7, d: tower.d + 1.2, x: towerX, z: towerZ, y: roofTop + 9 + 0.35 }, tone(STONE))
-      batch.add('roof', dome(THREE, 5.6, resources), origin, { x: towerX, y: roofTop + 9.7, z: towerZ }, tone(VERDIGRIS))
-      batch.box('paint', origin, { w: 1.6, h: 3, d: 1.6, x: towerX, z: towerZ, y: roofTop + 9.7 + 5.6 + 1.2 }, tone(STONE))
-      batch.add('roof', pyramid(THREE, 2, 2, 3.2, resources), origin, { x: towerX, y: roofTop + 9.7 + 5.6 + 2.7, z: towerZ }, tone(VERDIGRIS))
+      b.box('facade', origin, { w: tower.w, h: towerHeight, d: tower.d, x: towerX, z: towerZ, y: base + towerHeight / 2 }, tone(CREAM), BAY)
+      b.box('paint', origin, { w: tower.w + 1.2, h: 0.7, d: tower.d + 1.2, x: towerX, z: towerZ, y: roofTop + 9 + 0.35 }, tone(STONE))
+      b.add('roof', dome(THREE, 5.6, resources), origin, { x: towerX, y: roofTop + 9.7, z: towerZ }, tone(VERDIGRIS))
+      b.box('paint', origin, { w: 1.6, h: 3, d: 1.6, x: towerX, z: towerZ, y: roofTop + 9.7 + 5.6 + 1.2 }, tone(STONE))
+      b.add('roof', pyramid(THREE, 2, 2, 3.2, resources), origin, { x: towerX, y: roofTop + 9.7 + 5.6 + 2.7, z: towerZ }, tone(VERDIGRIS))
     }
     for (const car of landmark.cars ?? []) parkedCar(car)
   }
@@ -437,18 +457,120 @@ export function buildLandmarks(THREE, road, resources) {
     }
   }
 
-  const builders = { casino, cafe, garden, hotel, fountain, roundgarden, grandhotel }
+  // Stade nautique Rainier-III (photo Commons « Piscine de Monaco.jpg ») : plage de pierre claire, bassin turquoise le long
+  // de la piste, bâtiment bas blanc à auvent du côté opposé, plongeoir à trois plateformes à un bout. Proportions
+  // ramenées à la place que laisse le tracé (15 m entre les deux rues) : jugement de Claude.
+  // Le socle reste en code (le terrain n'est pas plat) ; le reste est le modèle Sculta (`/models/piscine-monaco.glb`,
+  // source `scripts/models/piscine-monaco.sculta`, emprise 46 × 36 m, bassin 38 × 25 m : choix de Dylan, 2026-12-12),
+  // chargé après coup. Tant qu'il n'est pas là, ou s'il ne charge pas, la piscine en code (`poolModel.batch`) reste affichée.
+  function pool(landmark) {
+    const { x, z, rotation, length, depth } = landmark
+    const { low, high } = footing(landmark)
+    const origin = { x, y: 0, z, rotation }
+    const level = high
+    batch.box('paint', origin, { w: length, h: level - low + FOUNDATION + 0.3, d: depth, y: (low - FOUNDATION + level + 0.3) / 2 }, tone('#d9d3c4'))
+    poolModel.site = { x, z, rotation, y: level + 0.3 }
+    poolModel.batch.box('water', origin, { w: length * 0.74, h: 0.1, d: depth * 0.48, x: -length * 0.06, z: -depth * 0.08, y: level + 0.32 }, tone('#3ea9c6'))
+    poolModel.batch.box('paint', origin, { w: length * 0.74, h: 0.06, d: 0.25, x: -length * 0.06, z: -depth * 0.08, y: level + 0.38 }, tone(WHITE)) // ligne d'eau au milieu
+    poolModel.batch.box('paint', origin, { w: length * 0.86, h: 3.2, d: 3.2, z: depth / 2 - 1.6, y: level + 0.3 + 1.6 }, tone(WHITE))
+    poolModel.batch.box('cloth', origin, { w: length * 0.86, h: 0.12, d: 2.6, z: depth / 2 - 4.4, y: level + 3.2, tiltX: 0.12 }, tone(WHITE))
+    const tower = length * 0.41
+    for (const side of [-1, 1]) poolModel.batch.box('paint', origin, { w: 0.6, h: 10.4, d: 0.6, x: tower + side * 1.1, z: -depth * 0.08, y: level + 0.3 + 5.2 }, tone('#cfd2d0'))
+    for (const [height, reach] of [[3, 2.2], [5, 2.8], [10, 3.4]]) {
+      poolModel.batch.box('paint', origin, { w: reach, h: 0.3, d: 2.4, x: tower - reach / 2 + 0.6, z: -depth * 0.08, y: level + 0.3 + height }, tone('#cfd2d0'))
+    }
+  }
+
+  // Sphere de Las Vegas (Wikipédia : 157 m de large, 112 m de haut) : la boule posée sur un socle, écran éteint, gris
+  // sombre (aucune image affichée). Socle et teinte : jugement de Claude.
+  function sphere(landmark) {
+    const { x, z, rotation } = landmark
+    const { low, high } = footing({ ...landmark, length: 60, depth: 60 })
+    const origin = { x, y: 0, z, rotation }
+    const radius = 157 / 2
+    const ball = new THREE.SphereGeometry(radius, 48, 28)
+    resources.push(ball)
+    batch.add('paint', ball, origin, { y: high + 112 - radius }, tone('#3d424a'))
+    const plinth = new THREE.CylinderGeometry(radius * 0.62, radius * 0.66, high - low + FOUNDATION + 4, 40)
+    resources.push(plinth)
+    batch.add('paint', plinth, origin, { y: (low - FOUNDATION + high + 4) / 2 }, tone('#cfc9bd'))
+  }
+
+  // Singapore Flyer (Wikipédia : 165 m de haut, roue de 150 m, 28 cabines, terminal de trois étages). Roue dans le plan
+  // de la rue, deux pieds en A, terminal bas vitré. Orientation, teintes et terminal : jugement de Claude.
+  function wheel(landmark) {
+    const { x, z, rotation, length, depth } = landmark
+    const { low, high } = footing(landmark)
+    const origin = { x, y: 0, z, rotation }
+    const steel = tone('#e4e7e8')
+    const radius = 75
+    const hub = high + 165 - radius
+    batch.box('paint', origin, { w: length, h: high - low + FOUNDATION + 12, d: depth, y: (low - FOUNDATION + high + 12) / 2 }, tone('#d9dcdc'))
+    batch.box('water', origin, { w: length + 0.2, h: 3, d: depth + 0.2, y: high + 8 }, tone('#6f8796')) // bandeau vitré
+    const rim = new THREE.TorusGeometry(radius, 1.1, 8, 96)
+    resources.push(rim)
+    for (const side of [-1.6, 1.6]) batch.add('paint', rim, origin, { y: hub, z: side }, steel)
+    for (let spoke = 0; spoke < 28; spoke += 1) {
+      const angle = (spoke / 28) * Math.PI * 2
+      batch.box('paint', origin, { w: radius, h: 0.35, d: 0.35, x: Math.cos(angle) * radius / 2, y: hub + Math.sin(angle) * radius / 2, tiltZ: angle }, steel)
+      batch.box('water', origin, { w: 4.2, h: 3.4, d: 4.2, x: Math.cos(angle) * (radius + 2.6), y: hub + Math.sin(angle) * (radius + 2.6) }, tone('#9fb3bf'))
+    }
+    for (const lean of [-1, 1]) {
+      const footX = lean * 34
+      const span = Math.hypot(footX, hub - high - 12)
+      batch.box('paint', origin, { w: 2.2, h: span, d: 2.2, x: footX / 2, z: 5, y: (high + 12 + hub) / 2, tiltZ: Math.atan2(footX, hub - high - 12) }, steel)
+    }
+  }
+
+  const builders = { casino, cafe, garden, hotel, fountain, roundgarden, grandhotel, pool, sphere, wheel }
   for (const landmark of landmarks) builders[landmark.kind]?.(landmark)
 
   batch.build(group, materials, resources)
+  const models = [poolModel, casinoModel]
+  for (const model of models) {
+    const before = group.children.length
+    model.batch.build(group, materials, resources)
+    model.fallback = group.children.slice(before)
+  }
   const spheres = group.children.map((mesh) => {
     mesh.geometry.computeBoundingSphere()
     return { mesh, sphere: mesh.geometry.boundingSphere }
   })
+  for (const model of models) if (model.site && model.url) loadModel(model)
+
+  async function loadModel(model) {
+    let gone = false
+    resources.push({ dispose: () => { gone = true } }) // le circuit a changé pendant le chargement
+    try {
+      const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js')
+      const { scene } = await new GLTFLoader().loadAsync(model.url)
+      const own = []
+      scene.traverse((object) => {
+        if (!object.isMesh) return
+        object.castShadow = object.material.name !== model.flat
+        object.receiveShadow = true
+        own.push(object.geometry, object.material)
+      })
+      if (gone) {
+        for (const resource of own) resource.dispose()
+        return
+      }
+      resources.push(...own)
+      scene.position.set(model.site.x, model.site.y, model.site.z)
+      scene.rotation.y = model.site.rotation
+      for (const mesh of model.fallback) group.remove(mesh)
+      group.add(scene)
+      model.scene = scene
+    } catch {
+      // le fichier manque ou est illisible : on garde le dessin en code
+    }
+  }
+
   return {
     group,
     update(camera) {
       for (const { mesh, sphere } of spheres) mesh.visible = camera.position.distanceTo(sphere.center) - sphere.radius < REACH
+      for (const { scene } of models) if (scene) scene.visible = camera.position.distanceTo(scene.position) < REACH
     },
   }
 }

@@ -8,13 +8,13 @@ import { CITY } from '@/lib/city-layout'
 import { seededRandom } from '@/lib/noise'
 import { getTerrain } from '@/lib/terrain'
 import { createBatch } from './drive-batch'
-import { facadeTexture, shopTexture } from './drive-textures'
+import { facadeTexture, shopTexture, towerTexture } from './drive-textures'
 
 const REACH = 800 // m : au-delà (moins le rayon de la case), les immeubles ne sont plus dessinés
 const CORNICE = { height: 0.4, overhang: 0.28 }
 const ROOF_PITCH = 0.42 // hauteur du faîtage / demi-profondeur
 const FOUNDATION = 0.4 // m sous le point le plus bas de l'emprise
-const GABLE_SHARE = 62 // % d'immeubles à toit de tuiles ; les autres ont un toit en terrasse
+const GABLE_SHARE = 62 // % d'immeubles à toit de tuiles ; les autres ont un toit en terrasse (sauf `gables` de la ville)
 
 // Toit à deux pans (le long de l'emprise) : pans et pignons, séparés pour que les pignons reprennent la couleur du mur.
 function gableGeometries(THREE, length, depth, cache, resources) {
@@ -59,9 +59,12 @@ export function buildCity(THREE, road, resources) {
   const batch = createBatch(THREE)
   const gables = new Map()
 
-  const facade = facadeTexture(THREE)
-  const shop = shopTexture(THREE)
-  resources.push(facade, shop)
+  // Ville de tours (Singapour, Las Vegas, Djeddah) : mur-rideau vitré du rez-de-chaussée au toit.
+  const towers = palette.style === 'tower'
+  const facade = towers ? towerTexture(THREE) : facadeTexture(THREE)
+  const shop = towers ? facade : shopTexture(THREE)
+  const gableShare = palette.gables ?? GABLE_SHARE
+  resources.push(...new Set([facade, shop]))
   const material = (settings) => {
     const made = new THREE.MeshStandardMaterial({ vertexColors: true, ...settings })
     resources.push(made)
@@ -101,7 +104,7 @@ export function buildCity(THREE, road, resources) {
     const cornice = tone.clone().multiplyScalar(0.9)
     batch.box('paint', origin, { w: length + CORNICE.overhang * 2, h: CORNICE.height, d: depth + CORNICE.overhang * 2, y: top + CORNICE.height / 2 }, cornice)
     const roofBase = top + CORNICE.height
-    if (building.seed % 100 < GABLE_SHARE) {
+    if (building.seed % 100 < gableShare) {
       const geometry = gableGeometries(THREE, length, depth, gables, resources)
       batch.add('roof', geometry.slopes, origin, { y: roofBase }, new THREE.Color(pick(palette.roofs)))
       batch.add('paint', geometry.gables, origin, { y: roofBase }, tone)

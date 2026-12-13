@@ -138,3 +138,32 @@ test('ville en gradins : pâtés sur la terre, au-delà des immeubles de la rue'
   for (const block of sample) for (const building of city) assert.equal(rectsOverlap(block, building), false, 'pâté sur un immeuble de rue')
   assert.deepEqual(farBlocks(suzuka), [])
 })
+
+test('entre le Tabac et Beau Rivage, le sol reste au niveau de la rue du bas (plus de pyramides)', async () => {
+  const { getTerrain } = await import('../lib/terrain.js')
+  const terrain = getTerrain(monaco)
+  for (let s = 1900; s <= 2200; s += 10) {
+    const index = indexAt(monaco, s)
+    for (const out of [8, 14, 18]) { // la bande entre les deux rues fait au moins 24 m ici
+      const spot = offsetPoint(monaco, index, monaco.width / 2 + out)
+      const rise = terrain.surface(spot.x, spot.z) - monaco.relief.heights[index]
+      assert.ok(rise < 3, `s ${s}, ${out} m à droite : le sol monte de ${rise.toFixed(1)} m`)
+    }
+  }
+  // Ailleurs (hors ville), la règle ne change rien : Suzuka n'est pas une rue.
+  assert.equal(getTerrain(suzuka), null, 'Suzuka sans relief dans ce test')
+})
+
+test('piscine : à droite entre les chicanes 13-14 et 15-16, hors de la voie des stands et de la glissière', async () => {
+  const { nearPitLane } = await import('../lib/pit-lane.js')
+  const pool = getScenery(monaco).landmarks.find((landmark) => landmark.kind === 'pool')
+  assert.ok(pool, 'la piscine est posée')
+  assert.equal(pool.side, 'right')
+  assert.ok(pool.s > 2501 && pool.s < 2635, `abscisse ${pool.s}`)
+  for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+    const x = pool.x + (a * pool.length * Math.cos(pool.rotation) + b * pool.depth * Math.sin(pool.rotation)) / 2
+    const z = pool.z + (-a * pool.length * Math.sin(pool.rotation) + b * pool.depth * Math.cos(pool.rotation)) / 2
+    assert.ok(gap(x, z) > monaco.width / 2 + STREET_WALL, 'derrière la glissière')
+    assert.equal(nearPitLane(monaco, x, z, 1), false, 'pas sur la voie des stands')
+  }
+})

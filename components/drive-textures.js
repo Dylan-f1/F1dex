@@ -489,6 +489,33 @@ function shop() {
   })
 }
 
+// Une travée d'étage d'une tour (3,2 m sur 3,2 m) : mur-rideau, vitrage qui reflète le ciel entre de fins meneaux, allège
+// opaque en bas. Clair : la teinte de chaque tour vient de la couleur des sommets (verre teinté). Dessin de Claude.
+function tower() {
+  return drawing('tour', 256, 256, function* (context, width, height) {
+    const glass = context.createLinearGradient(0, 0, 0, height)
+    glass.addColorStop(0, '#b9c6cf')
+    glass.addColorStop(0.75, '#6f7f8b')
+    glass.addColorStop(1, '#5d6b75')
+    context.fillStyle = glass
+    context.fillRect(0, 0, width, height)
+    yield
+    context.fillStyle = 'rgba(255,255,255,0.12)' // reflet en biais
+    context.beginPath()
+    context.moveTo(0, 150)
+    context.lineTo(150, 0)
+    context.lineTo(210, 0)
+    context.lineTo(0, 210)
+    context.fill()
+    context.fillStyle = '#e8eaea' // allège et nez de dalle
+    context.fillRect(0, 206, width, 50)
+    context.fillStyle = 'rgba(0,0,0,0.18)'
+    context.fillRect(0, 206, width, 3)
+    context.fillStyle = '#dfe2e3' // meneaux
+    for (const x of [0, 126, 252]) context.fillRect(x - 2, 0, 6, height)
+  })
+}
+
 const once = { repeat: false }
 export const asphaltTexture = (THREE) => toTexture(THREE, asphalt())
 export const grassTexture = (THREE) => toTexture(THREE, grass())
@@ -515,10 +542,11 @@ function water() {
 export const waterTexture = (THREE) => toTexture(THREE, water())
 export const facadeTexture = (THREE) => toTexture(THREE, facade())
 export const shopTexture = (THREE) => toTexture(THREE, shop())
+export const towerTexture = (THREE) => toTexture(THREE, tower())
 
 // Préparation au repos de ces dessins, tranche par tranche : le premier « Conduire » n'a plus à les peindre.
 export function* textureWarmUps() {
-  for (const make of [asphalt, grass, gravel, concrete, masonry, leaves, needles, fence, tyres, contact, facade, shop, water]) {
+  for (const make of [asphalt, grass, gravel, concrete, masonry, leaves, needles, fence, tyres, contact, facade, shop, tower, water]) {
     yield* make().steps
     yield
   }

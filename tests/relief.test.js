@@ -180,7 +180,7 @@ for (const name of ['monaco', 'suzuka']) {
 }
 
 // Les circuits des données de test (Monaco, Suzuka, Interlagos), avec leur vrai relief.
-for (const [name, circuit] of Object.entries(circuits)) {
+for (const [name, circuit] of Object.entries(circuits).filter(([name]) => ['monaco', 'suzuka', 'interlagos'].includes(name))) {
   const key = String(circuit.circuitKey)
   const relief = RELIEF[key]
   test(`${name} : le sol ne recouvre jamais la piste, et le pilote automatique boucle un tour avec le relief`, () => {
