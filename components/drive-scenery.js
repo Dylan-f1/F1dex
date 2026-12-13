@@ -2,6 +2,7 @@
 // freinage), aux emplacements calculés par lib/circuit-scenery.js. Au sol, rien ne dépasse de ces emprises : ce sont
 // elles qui arrêtent la voiture.
 
+import { AD_RULES, AD_SLOTS } from '@/lib/ad-slots'
 import { BOARD_DISTANCES, GANTRY, STAND_DEPTH, getScenery } from '@/lib/circuit-scenery'
 import { seededRandom } from '@/lib/noise'
 import { playerGarage } from '@/lib/pit-garage'
@@ -9,7 +10,7 @@ import { heightAt } from '@/lib/relief'
 import { getTerrain } from '@/lib/terrain'
 import { createBatch } from './drive-batch'
 import { createGarageMaterials, furnishGarage } from './drive-garage'
-import { boardTexture, concreteTexture } from './drive-textures'
+import { adTexture, boardTexture, concreteTexture } from './drive-textures'
 
 const RISER = 0.8 // m de hauteur par rang de gradins
 // En relief : les longues constructions sont découpées en tronçons posés chacun à son altitude, avec des fondations.
@@ -304,6 +305,27 @@ export function buildScenery(THREE, road, resources) {
     for (const z of [-0.55, 0.55]) batch.box('metal', origin, { w: 0.08, h: 1.15 + footing, d: 0.08, y: (1.15 - footing) / 2, z }, steel)
     batch.box('paint', origin, { w: 0.09, h: 1.44, d: 1.64, x: 0.02, y: 1.8, z: 0 }, dark)
     batch.add(`board${board.bars}`, face, origin, { x: -0.035, y: 1.8, z: 0 })
+  }
+
+  // ---------------------------------------------------------------- Panneaux publicitaires (lib/ad-slots.js)
+  if (scenery.ads.length) {
+    const adFace = new THREE.PlaneGeometry(AD_RULES.length, AD_RULES.height).rotateY(Math.PI) // face visible de la piste
+    resources.push(adFace)
+    AD_SLOTS.forEach((slot, index) => {
+      const texture = adTexture(THREE, slot, AD_RULES.height / AD_RULES.length)
+      materials[`ad${index}`] = { material: material({ map: texture, roughness: 0.75 }) }
+      resources.push(texture)
+    })
+    const centre = 0.75 + AD_RULES.height / 2 // le bas du panneau disparaît derrière la glissière
+    for (const ad of scenery.ads) {
+      // Posé au niveau de la piste (là où la glissière a son pied), pas du sol : en relief le sol peut être bien plus bas.
+      const ground = groundY(ad.x, ad.z)
+      const lift = Math.max(0, heightAt(road, ad.s) - ground)
+      const origin = { x: ad.x, y: ground + lift, z: ad.z, rotation: ad.rotation }
+      for (const x of [-AD_RULES.length / 2 + 0.3, AD_RULES.length / 2 - 0.3]) batch.box('metal', origin, { w: 0.1, h: centre + footing + lift, d: 0.1, x, y: (centre - footing - lift) / 2, z: 0.1 }, steel)
+      batch.box('paint', origin, { w: AD_RULES.length + 0.12, h: AD_RULES.height + 0.12, d: 0.1, y: centre, z: 0.04 }, dark)
+      batch.add(`ad${ad.slot}`, adFace, origin, { x: 0, y: centre, z: -0.015 })
+    }
   }
 
   batch.build(group, { ...materials, ...kit.materials }, resources)

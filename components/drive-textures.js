@@ -356,6 +356,34 @@ export function boardTexture(THREE, bars, distance) {
   )
 }
 
+// Panneau publicitaire : un emplacement de lib/ad-slots.js, texte empilé sur aplat, un filet d'accent au bas.
+export function adTexture(THREE, slot, ratio = 0.6) {
+  const width = 384
+  const height = Math.round(width * ratio)
+  return canvasTexture(
+    THREE,
+    `pub-${slot.id}`,
+    width,
+    height,
+    (context) => {
+      context.fillStyle = slot.background
+      context.fillRect(0, 0, width, height)
+      context.fillStyle = slot.accent
+      context.fillRect(0, height - 14, width, 14)
+      context.fillStyle = slot.colour
+      context.textAlign = 'center'
+      context.textBaseline = 'middle'
+      // Taille réglée sur la largeur mesurée : la police de secours (Arial) est plus large qu'Arial Narrow.
+      context.font = 'bold 100px "Arial Narrow", Arial, sans-serif'
+      const widest = Math.max(...slot.lines.map((line) => context.measureText(line).width))
+      const size = Math.min(88, (100 * (width - 48)) / widest)
+      context.font = `bold ${size}px "Arial Narrow", Arial, sans-serif`
+      slot.lines.forEach((line, at) => context.fillText(line, width / 2, ((height - 14) * (at + 0.5)) / slot.lines.length))
+    },
+    { repeat: false },
+  )
+}
+
 // Damier de la ligne d'arrivée : `columns` cases en travers, deux rangées.
 export function checkerTexture(THREE, columns) {
   const texture = canvasTexture(
