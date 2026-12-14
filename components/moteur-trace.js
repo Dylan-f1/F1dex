@@ -1,0 +1,84 @@
+// Choix du moteur qui construit le tracé d'un circuit, côté navigateur : JavaScript (défaut) ou noyau Rust en WASM
+// avec `?moteur=rust` dans l'adresse de /garage. Le reste du jeu reçoit le même objet piste dans les deux cas.
+//
+// Avec `?moteur=rust` :
+// - le WASM est chargé une fois, au premier circuit ; s'il échoue, avertissement et repli sur le JS (jamais de panne) ;
+// - chaque tracé est aussi construit en JS et comparé (contrôle de parité en direct), une ligne dans la console ;
+// - `window.__moteurPaddock` garde les mesures et offre `banc(n)` pour comparer les durées (docs/SPEC-MOTEUR.md, § 7).
+
+import { buildCircuitTrack } from '@/lib/car-drive'
+import { NOYAU_WASM_URL, buildCircuitTrackRust, ecartPistes } from '@/lib/moteur-rust'
+
+let chargement = null
+
+export function moteurDemande() {
+  try {
+    return new URLSearchParams(window.location.search).get('moteur') === 'rust' ? 'rust' : 'js'
+  } catch {
+    return 'js'
+  }
+}
+
+function bilan() {
+  window.__moteurPaddock ??= { moteur: 'rust', mesures: [] }
+  return window.__moteurPaddock
+}
+
+function chargerNoyau() {
+  chargement ??= (async () => {
+    const debut = performance.now()
+    const glue = await import('@/lib/moteur/paddock_noyau.js')
+    await glue.default({ module_or_path: NOYAU_WASM_URL })
+    Object.assign(bilan(), { version: glue.version(), chargementMs: performance.now() - debut })
+    return glue
+  })()
+  return chargement
+}
+
+const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]
+
+// Construit la piste à partir de la réponse de /api/circuit/[key] ({ points, relief }). Toujours une promesse.
+export async function construirePiste(data, key) {
+  const options = { key, relief: data.relief }
+  if (moteurDemande() !== 'rust') return buildCircuitTrack(data.points, options)
+
+  let noyau
+  try {
+    noyau = await chargerNoyau()
+  } catch (error) {
+    chargement = null
+    console.warn('[moteur] noyau Rust indisponible, repli sur le JavaScript :', error)
+    return buildCircuitTrack(data.points, options)
+  }
+  let debut = performance.now()
+  const rust = buildCircuitTrackRust(noyau, data.points, options)
+  const rustMs = performance.now() - debut
+  debut = performance.now()
+  const js = buildCircuitTrack(data.points, options)
+  const jsMs = performance.now() - debut
+  const ecart = ecartPistes(js, rust)
+  const mesure = { circuit: key, points: rust?.points.length ?? 0, rustMs, jsMs, ecart }
+  const etat = bilan()
+  etat.mesures.push(mesure)
+  // Banc d'essai à la demande (console) : n constructions de chaque côté sur le dernier circuit, médianes en ms.
+  etat.banc = (n = 30) => {
+    const temps = { rust: [], js: [] }
+    for (let tour = 0; tour < n; tour += 1) {
+      let t = performance.now()
+      buildCircuitTrackRust(noyau, data.points, options)
+      temps.rust.push(performance.now() - t)
+      t = performance.now()
+      buildCircuitTrack(data.points, options)
+      temps.js.push(performance.now() - t)
+    }
+    return { circuit: key, n, rustMs: median(temps.rust), jsMs: median(temps.js) }
+  }
+  console.info(
+    `[moteur] Rust ${etat.version} : circuit ${key}, ${mesure.points} points, ${rustMs.toFixed(2)} ms (JS ${jsMs.toFixed(2)} ms), écart max ${ecart.toExponential(1)} m`,
+  )
+  if (!(ecart <= 1e-9)) {
+    console.warn('[moteur] tracé Rust différent du JS au-delà de 1e-9 m : on garde le JS')
+    return js
+  }
+  return rust
+}

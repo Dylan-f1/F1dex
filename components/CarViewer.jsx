@@ -1,7 +1,6 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { buildCircuitTrack } from '@/lib/car-drive'
 import { CAMERA_VIEWS } from '@/lib/car-camera'
 import { TYRES } from '@/lib/constants'
 import { countryNameFr } from '@/lib/format'
@@ -10,6 +9,7 @@ import { readLine, subscribeLine, writeLine } from '@/lib/line-preference'
 import { readSound, subscribeSound, writeSound } from '@/lib/sound-preference'
 import { COMPOUND_IDS, DEFAULT_COMPOUND } from '@/lib/tyres'
 import DriveHud from './DriveHud'
+import { construirePiste } from './moteur-trace'
 import { useCarScene } from './use-car-scene'
 
 const NEUTRAL_TEAM = { name: 'Couleurs neutres', colour: '#9aa5b5', drivers: [] }
@@ -86,8 +86,10 @@ export default function CarViewer({ teams, circuits = [] }) {
     // `v=2` : la réponse contient le relief ; une ancienne réponse gardée par le navigateur ne doit pas resservir.
     fetch(`/api/circuit/${circuitKey}?v=2`, { signal: controller.signal })
       .then((response) => (response.ok ? response.json() : Promise.reject(new Error(String(response.status)))))
-      .then((data) => {
-        const built = buildCircuitTrack(data.points, { key: circuitKey, relief: data.relief })
+      // Tracé construit en JS, ou par le noyau Rust (WASM) avec `?moteur=rust` : même objet piste.
+      .then((data) => construirePiste(data, circuitKey))
+      .then((built) => {
+        if (controller.signal.aborted) return
         if (!built) throw new Error('tracé inutilisable')
         setLoaded((previous) => ({ ...previous, [circuitKey]: { road: built } }))
         setActiveKey(circuitKey)

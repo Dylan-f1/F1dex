@@ -1,0 +1,26 @@
+[package]
+name = "paddock-noyau"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.87"
+publish = false
+description = "Noyau logique de SpeedTrack Paddock en Rust, compilé en WASM pour /garage (mode hybride : three.js dessine)"
+
+# Espace de travail vide : sans lui, Cargo remonterait jusqu'à engine/Cargo.toml (qui a son propre [workspace]).
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Version exacte : l'outil wasm-bindgen-cli doit avoir la même.
+wasm-bindgen = "=0.2.130"
+
+[dev-dependencies]
+serde_json = "1.0.157"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"

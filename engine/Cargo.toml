@@ -1,0 +1,22 @@
+[package]
+name = "paddock-engine"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.87"
+publish = false
+description = "Prototype : outillage 3D en Rust pour SpeedTrack Paddock (fusion de .glb, aperçu wgpu hors écran)"
+
+# Espace de travail vide : ce dossier reste indépendant du reste du dépôt.
+[workspace]
+
+[dependencies]
+gltf = { version = "1.4.1", default-features = false, features = ["import", "names", "extras", "utils"] }
+serde_json = "1.0.157"
+glam = "0.34.3"
+bytemuck = { version = "1.25.2", features = ["derive"] }
+wgpu = "31.0.1"
+pollster = "1.0.3"
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+
+[profile.release]
+opt-level = 3

@@ -1,0 +1,4 @@
+target/
+sortie/
+# Données de parité régénérées par engine/scripts/exporter-parite.mjs (1,2 Mo)
+noyau/tests/donnees/
