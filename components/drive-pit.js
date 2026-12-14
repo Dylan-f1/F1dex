@@ -4,7 +4,7 @@
 import { offsetPoint, pointAt, indexAt } from '@/lib/drive-track'
 import { LIFT, POSES, WHEEL_SPOTS, crewMode, crewTargets, idleTargets, stopFrame, STOP_TIMES } from '@/lib/pit-crew'
 import { playerGarage } from '@/lib/pit-garage'
-import { PIT_LANE, getPitLane, laneOuter, relOf } from '@/lib/pit-lane'
+import { PIT_LANE, getPitLane, laneInner, laneOuter, relOf } from '@/lib/pit-lane'
 import { PIT_RULES } from '@/lib/pit-stop'
 import { heightAt } from '@/lib/relief'
 import { createBatch } from './drive-batch'
@@ -12,8 +12,6 @@ import { WHEEL, createCrew } from './drive-crew'
 import { asphaltTexture, concreteTexture, pitSignTexture } from './drive-textures'
 
 const ASPHALT_TILE = 6 // m
-const APRON = PIT_LANE.wall + PIT_LANE.wallHalf // m au-delà du bord : fin du dégagement en béton, début de la voie
-const BOX_LANE = 5.2 // m au-delà du bord : ligne entre la voie de circulation et les emplacements
 const SIGN_AHEAD = 70 // m avant l'entrée : panneau « STANDS »
 // Bras au-dessus de l'emplacement : hauteur, demi-longueur le long de la voie, écart des deux rails à son axe.
 const ARMS = { height: 3.35, ends: 3.3, rail: 1.25 }
@@ -30,6 +28,9 @@ export function buildPit(THREE, road, resources) {
     return { group, update: idle, reset() {}, setColours() {} }
   }
   const edge = road.width / 2
+  // Mesures en travers de cette voie (lib/pit-lane.js). `garagesBetween` : garages entre la piste et la voie (Monaco).
+  const dims = lane.dims
+  const garagesBetween = dims.garages === 'between'
   const count = road.points.length
   const level = (index) => road.relief?.heights[index] ?? 0
   const keep = (thing) => {
@@ -93,7 +94,7 @@ export function buildPit(THREE, road, resources) {
   const white = colour('#ffffff')
   const line = colour('#e4e7e8')
   const yellow = colour('#d9b21c')
-  const inner = (rel) => Math.min(laneOuter(road, lane, rel), edge + APRON)
+  const inner = (rel) => laneInner(road, lane, rel)
   ribbon(lane.entry, lane.exit, apron, (rel) => [
     [edge, 0.014, white],
     [inner(rel), 0.014, white],
@@ -103,10 +104,11 @@ export function buildPit(THREE, road, resources) {
   const kitAccent = material({ roughness: 0.6, emissive: '#c9ced6', emissiveIntensity: 0.14 })
   const garage = playerGarage(road)
   // De la voie au fond des garages : du béton, pas de l’herbe. Sous le bâtiment, il suit la pente de la route.
-  if (garage) {
+  // (Garages entre la piste et la voie : le béton de la piste à la voie les porte déjà.)
+  if (garage && !garagesBetween) {
     ribbon(lane.building.from - road.spacing, lane.building.to + road.spacing, apron, () => [
-      [edge + PIT_LANE.width, 0.012, white],
-      [edge + PIT_LANE.width + PIT_LANE.buildingGap + 8.4, 0.012, white],
+      [edge + dims.width, 0.012, white],
+      [edge + dims.width + 1.2 + 8.4, 0.012, white],
     ])
   }
   const grey = colour('#c9ccd2')
@@ -123,16 +125,18 @@ export function buildPit(THREE, road, resources) {
       ]
     })
   stripe(lane.entry, lane.exit, (rel) => Math.max(edge, laneOuter(road, lane, rel) - 0.35), 0.18, line)
-  stripe(lane.wallStart, lane.wallEnd, edge + BOX_LANE, 0.15, line)
+  stripe(lane.wallStart, lane.wallEnd, edge + dims.boxLine, 0.15, line)
   // Bord de la route d'entrée et de sortie, côté piste.
-  stripe(lane.entry, lane.wallStart, edge + 0.1, 0.18, yellow)
-  stripe(lane.wallEnd, lane.exit, edge + 0.1, 0.18, yellow)
+  const entryEdge = garagesBetween ? (rel) => inner(rel) + 0.1 : edge + 0.1
+  stripe(lane.entry, lane.wallStart, entryEdge, 0.18, yellow)
+  stripe(lane.wallEnd, lane.exit, entryEdge, 0.18, yellow)
 
   // Emplacement du box.
   const boxFrom = lane.box - PIT_RULES.boxHalf
   const boxTo = lane.box + PIT_RULES.boxHalf
-  const boxNear = edge + BOX_LANE + 0.35
-  const boxFar = edge + PIT_LANE.width - 0.8
+  // Les emplacements sont côté garages : au-delà de la ligne (modèle générique), ou entre la façade et elle.
+  const boxNear = garagesBetween ? edge + dims.apron + 0.6 : edge + dims.boxLine + 0.35
+  const boxFar = garagesBetween ? edge + dims.boxLine - 0.55 : edge + dims.width - 0.8
   stripe(boxFrom, boxTo, boxNear, 0.2, yellow)
   stripe(boxFrom, boxTo, boxFar, 0.2, yellow)
 
@@ -140,9 +144,11 @@ export function buildPit(THREE, road, resources) {
   const wallMaterial = material({ map: concrete, roughness: 0.85 })
   const stone = colour('#d3d4d0')
   const red = colour('#c8241b')
-  const axis = edge + PIT_LANE.wall
-  const thickness = (rel) =>
-    PIT_LANE.wallHalf * Math.max(0.05, Math.min(1, Math.min(rel - lane.wallStart, lane.wallEnd - rel) / PIT_LANE.wallEase))
+  // Garages entre la piste et la voie : pas de muret (les garages en tiennent lieu), mais un mur bas côté port, là
+  // où la voiture le touche (pitContact de lib/pit-lane.js, bord extérieur le long des garages).
+  const axis = garagesBetween ? edge + dims.width + 0.4 : edge + dims.wall
+  const wallHalf = garagesBetween ? 0.25 : dims.wallHalf
+  const thickness = (rel) => wallHalf * Math.max(0.05, Math.min(1, Math.min(rel - lane.wallStart, lane.wallEnd - rel) / dims.wallEase))
   const foot = road.relief ? -0.4 : -0.05
   const top = PIT_LANE.wallHeight
   ribbon(lane.wallStart, lane.wallEnd, wallMaterial, (rel) => [
@@ -169,7 +175,7 @@ export function buildPit(THREE, road, resources) {
   const across = (rel, from, to, width, tint) =>
     batch.box('mark', at(rel, (from + to) / 2), { w: width, h: 0.01, d: to - from, y: 0.036 }, tint)
   // Début et fin de la limitation de vitesse.
-  for (const rel of [lane.wallStart, lane.wallEnd]) across(rel, edge + APRON, edge + PIT_LANE.width, 0.55, line)
+  for (const rel of [lane.wallStart, lane.wallEnd]) across(rel, edge + dims.apron, edge + dims.width, 0.55, line)
   for (const rel of [boxFrom, boxTo]) across(rel, boxNear, boxFar + 0.2, 0.2, yellow)
   across(lane.box, boxNear, boxFar, 0.35, line) // repère d'arrêt
 
@@ -186,7 +192,7 @@ export function buildPit(THREE, road, resources) {
   const signs = [
     ['stands', ['STANDS', arrow], lane.entry - SIGN_AHEAD, edge + 2.6],
     ['entree', ['STANDS', arrow], lane.entry, edge + 3.2],
-    ['limite', ['80', 'km/h'], lane.wallStart, edge + PIT_LANE.width + 0.8],
+    ['limite', ['80', 'km/h'], lane.wallStart, edge + dims.width + 0.8],
   ]
   for (const [name, lines, rel, p] of signs) {
     const texture = keep(pitSignTexture(THREE, name, lines))
@@ -199,15 +205,17 @@ export function buildPit(THREE, road, resources) {
 
   // Bras au-dessus de l'emplacement : deux mâts contre la façade (là où la voiture ne passe pas), deux traverses,
   // deux rails d'où pendent les flexibles, et un bandeau aux couleurs de l'écurie qui porte le feu.
-  const boxAxis = edge + PIT_LANE.box
-  const mast = garage ? boxAxis + garage.facade - 0.1 : edge + PIT_LANE.width + 0.45
-  const reach = mast - (boxAxis - ARMS.rail - 0.15)
+  // `toward` : +1 si les garages sont au-delà de l'emplacement (en s'écartant de la piste), −1 s'ils sont entre.
+  const boxAxis = edge + dims.box
+  const toward = garage ? garage.garage * lane.sign : 1
+  const mast = garage ? boxAxis + toward * (garage.facade - 0.1) : edge + dims.width + 0.45
+  const reach = toward * (mast - (boxAxis - toward * (ARMS.rail + 0.15)))
   const { height: high, ends } = ARMS
   for (const end of [-ends, ends]) {
     const foot = at(lane.box + end, mast)
     batch.box('metal', foot, { w: 0.16, h: high + 0.5, d: 0.16, y: (high - 0.3) / 2 }, steel)
-    batch.box('metal', foot, { w: 0.12, h: 0.14, d: reach, y: high, z: (-lane.sign * reach) / 2 }, steel)
-    batch.strut('metal', foot, 0, [high - 0.9, 0], [high, -lane.sign * 0.9], 0.08, steel)
+    batch.box('metal', foot, { w: 0.12, h: 0.14, d: reach, y: high, z: (-lane.sign * toward * reach) / 2 }, steel)
+    batch.strut('metal', foot, 0, [high - 0.9, 0], [high, -lane.sign * toward * 0.9], 0.08, steel)
   }
   for (const side of [-ARMS.rail, ARMS.rail]) {
     batch.box('metal', at(lane.box, boxAxis + side), { w: ends * 2, h: 0.1, d: 0.14, y: high }, dark)
@@ -218,12 +226,12 @@ export function buildPit(THREE, road, resources) {
   batch.box('metal', fascia, { w: 0.12, h: 0.22, d: 1.2, y: high - 0.62 }, dark)
   // Le sol clair des deux garages de la voiture, incliné comme la route, avec un filet de l’écurie au seuil.
   if (garage) {
-    const sill = edge + PIT_LANE.box + garage.facade
+    const sill = boxAxis + toward * garage.facade
     const middle = lane.box + garage.centre
     const span = garage.width
     const tiltZ = Math.atan2(heightAt(road, middle + span / 2) - heightAt(road, middle - span / 2), span)
-    batch.box('pale', at(middle, sill + 3.2), { w: span, h: 0.02, d: 6.2, y: 0.01, tiltZ }, white)
-    batch.box('kitAccent', at(middle, sill + 0.71), { w: span, h: 0.012, d: 0.22, y: 0.026, tiltZ }, white)
+    batch.box('pale', at(middle, sill + toward * 3.2), { w: span, h: 0.02, d: 6.2, y: 0.01, tiltZ }, white)
+    batch.box('kitAccent', at(middle, sill + toward * 0.71), { w: span, h: 0.012, d: 0.22, y: 0.026, tiltZ }, white)
   }
   batch.build(group, materials, resources)
 

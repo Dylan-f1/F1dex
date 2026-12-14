@@ -93,8 +93,9 @@ test('une voiture qui suit la voie ne touche rien du décor, de l’entrée à l
     const lane = getPitLane(road)
     const edge = road.width / 2
     for (let rel = lane.wallStart; rel <= lane.wallEnd; rel += 2) {
-      // Du muret à la façade : toute la largeur utile.
-      for (const p of [edge + PIT_LANE.wall + 1.3, edge + PIT_LANE.box, edge + PIT_LANE.width]) {
+      // Du muret (ou de la façade des garages, à Monaco) au bord extérieur : toute la largeur utile.
+      const { dims } = lane
+      for (const p of [edge + Math.max(dims.wall + 1.3, dims.apron + 1.05), edge + dims.box, edge + dims.width]) {
         const state = inLane(road, rel, p)
         assert.equal(hitsScenery(road, state.x, state.z), false, `${name} : obstacle à rel=${rel.toFixed(0)}, p=${p.toFixed(1)}`)
       }
@@ -105,7 +106,7 @@ test('une voiture qui suit la voie ne touche rien du décor, de l’entrée à l
 test('la voie est en asphalte et y rouler ne supprime pas le tour', () => {
   for (const [name, road] of roads) {
     const lane = getPitLane(road)
-    const state = inLane(road, lane.box - 30, road.width / 2 + PIT_LANE.box, { u: 15 })
+    const state = inLane(road, lane.box - 30, road.width / 2 + getPitLane(road).dims.box, { u: 15 })
     assert.equal(surfaceAt(road, state.s, state.offset).kind, 'asphalt', name)
     const next = stepDrive(road, state, IDLE, STEP)
     assert.equal(next.lapValid, true, name)
@@ -118,7 +119,7 @@ test('la voie est en asphalte et y rouler ne supprime pas le tour', () => {
 test('le limiteur ramène à 80 km/h une voiture arrivée trop vite, et la tient même plein gaz', () => {
   const road = circuit('suzuka')
   const lane = getPitLane(road)
-  let state = inLane(road, lane.wallStart + 3, road.width / 2 + PIT_LANE.box, { u: 70, gear: 6 })
+  let state = inLane(road, lane.wallStart + 3, road.width / 2 + getPitLane(road).dims.box, { u: 70, gear: 6 })
   state = { ...state, pit: { inLane: true, served: true, service: 0 } } // arrêt déjà fait : seul le limiteur joue
   state = run(road, state, { ...FULL, assist: 'high' }, 1.5)
   assert.ok(state.speed <= PIT_RULES.limit + 0.05, `${(state.speed * 3.6).toFixed(0)} km/h`)
@@ -130,7 +131,7 @@ test('le limiteur ramène à 80 km/h une voiture arrivée trop vite, et la tient
 test('plein gaz dans la voie : arrêt automatique au box, immobile, puis train neuf et départ', () => {
   for (const [name, road] of roads) {
     const lane = getPitLane(road)
-    let state = inLane(road, lane.box - 24, road.width / 2 + PIT_LANE.box, { u: 20, gear: 2 })
+    let state = inLane(road, lane.box - 24, road.width / 2 + getPitLane(road).dims.box, { u: 20, gear: 2 })
     state = { ...state, tyre: { compound: 'MEDIUM', wear: 0.8 }, nextCompound: 'SOFT' }
     let waited = 0
     while (state.pit.service === 0 && waited < 8) {
@@ -157,7 +158,7 @@ test('plein gaz dans la voie : arrêt automatique au box, immobile, puis train n
 test('freiner et s’arrêter juste avant le box déclenche aussi l’arrêt', () => {
   const road = circuit('suzuka')
   const lane = getPitLane(road)
-  let state = inLane(road, lane.box - 4, road.width / 2 + PIT_LANE.box, { u: 3 })
+  let state = inLane(road, lane.box - 4, road.width / 2 + getPitLane(road).dims.box, { u: 3 })
   state = run(road, state, { throttle: 0, brake: 1, steer: 0 }, 1)
   assert.ok(state.pit.service > 0)
 })
@@ -166,16 +167,19 @@ test('le muret arrête la voiture des deux côtés sans la remettre en piste', (
   for (const [name, road] of roads) {
     const lane = getPitLane(road)
     const edge = road.width / 2
-    const axis = edge + PIT_LANE.wall
+    const { dims } = lane
+    const axis = edge + dims.wall
+    // À Monaco le « muret » est le bloc des garages (9 m) : on mesure jusqu'à sa face, pas jusqu'à son axe.
+    const thick = dims.wallHalf - 0.25
     const rel = (lane.wallStart + lane.box) / 2
-    for (const [from, towards, side] of [[edge - 1, 1, 'piste'], [edge + 6, -1, 'stands']]) {
+    for (const [from, towards, side] of [[edge - 1, 1, 'piste'], [edge + Math.max(6, dims.wall + dims.wallHalf + 3.5), -1, 'stands']]) {
       const start = inLane(road, rel, from, { u: 15, gear: 2 })
       let state = { ...start, heading: start.heading - towards * lane.sign * 0.35 }
       let closest = Infinity
       for (let step = 0; step < 60; step += 1) {
         state = stepDrive(road, state, IDLE, STEP)
         const p = state.offset * lane.sign
-        closest = Math.min(closest, Math.abs(p - axis))
+        closest = Math.min(closest, Math.abs(p - axis) - thick)
         assert.ok(towards > 0 ? p < axis : p > axis, `${name} : le muret est traversé depuis la ${side}`)
       }
       assert.ok(closest < 1.6, `${name} : la voiture n’a pas atteint le muret depuis la ${side} (${closest.toFixed(1)} m)`)
@@ -190,7 +194,7 @@ test('sur les circuits en relief, la voiture reste au niveau de la piste dans la
   const lane = getPitLane(road)
   const terrain = getTerrain(road)
   for (let rel = lane.wallStart; rel <= lane.wallEnd; rel += 5) {
-    const state = inLane(road, rel, road.width / 2 + PIT_LANE.box)
+    const state = inLane(road, rel, road.width / 2 + getPitLane(road).dims.box)
     assert.ok(Math.abs(floorAt(road, state) - heightAt(road, rel)) < 0.15, `rel=${rel.toFixed(0)}`)
     assert.ok(terrain.surface(state.x, state.z) <= heightAt(road, rel) + 0.01, `sol au-dessus de la voie à rel=${rel.toFixed(0)}`)
   }

@@ -357,28 +357,29 @@ export function boardTexture(THREE, bars, distance) {
 }
 
 // Panneau publicitaire : un emplacement de lib/ad-slots.js, texte empilé sur aplat, un filet d'accent au bas.
-export function adTexture(THREE, slot, ratio = 0.6) {
-  const width = 384
-  const height = Math.round(width * ratio)
+// `format` : suffixe du nom (un même emplacement sert à plusieurs formats), `width` : largeur du canevas en pixels.
+export function adTexture(THREE, slot, ratio = 0.6, { format = '', width = 384 } = {}) {
+  const height = Math.max(32, Math.round(width * ratio))
   return canvasTexture(
     THREE,
-    `pub-${slot.id}`,
+    `pub-${slot.id}${format}`,
     width,
     height,
     (context) => {
       context.fillStyle = slot.background
       context.fillRect(0, 0, width, height)
+      const band = Math.max(4, Math.round(height * 0.06)) // 14 px pour un panneau de glissière, comme avant
       context.fillStyle = slot.accent
-      context.fillRect(0, height - 14, width, 14)
+      context.fillRect(0, height - band, width, band)
       context.fillStyle = slot.colour
       context.textAlign = 'center'
       context.textBaseline = 'middle'
       // Taille réglée sur la largeur mesurée : la police de secours (Arial) est plus large qu'Arial Narrow.
       context.font = 'bold 100px "Arial Narrow", Arial, sans-serif'
       const widest = Math.max(...slot.lines.map((line) => context.measureText(line).width))
-      const size = Math.min(88, (100 * (width - 48)) / widest)
+      const size = Math.min((88 * width) / 384, ((height - band) / slot.lines.length) * 0.82, (100 * (width - 48)) / widest)
       context.font = `bold ${size}px "Arial Narrow", Arial, sans-serif`
-      slot.lines.forEach((line, at) => context.fillText(line, width / 2, ((height - 14) * (at + 0.5)) / slot.lines.length))
+      slot.lines.forEach((line, at) => context.fillText(line, width / 2, ((height - band) * (at + 0.5)) / slot.lines.length))
     },
     { repeat: false },
   )

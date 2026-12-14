@@ -2,7 +2,7 @@
 // un pilote automatique qui passe par les stands.
 import { pointAt, stepDrive } from '../lib/car-drive.js'
 import { CAR, maxSteerAngle } from '../lib/car-physics.js'
-import { PIT_LANE, getPitLane, laneOuter, relOf } from '../lib/pit-lane.js'
+import { getPitLane, laneOuter, relOf } from '../lib/pit-lane.js'
 
 export const STEP = 1 / 60
 const APPROACH = 60 // m avant l'entrée pour se ranger du côté des stands
@@ -34,7 +34,7 @@ function target(road, lane, rel) {
   if (rel < lane.entry) return (edge - 1.5) * ((rel - lane.entry + APPROACH) / APPROACH)
   const outer = laneOuter(road, lane, rel)
   if (rel > lane.wallEnd) return Math.max(0, outer - 5)
-  return Math.max(edge - 1.5, Math.min(edge + PIT_LANE.box, outer - 3.5))
+  return Math.max(edge - 1.5, Math.min(edge + lane.dims.box, outer - 3.5))
 }
 
 export function makePitPilot(road) {

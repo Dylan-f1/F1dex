@@ -2,7 +2,7 @@
 // freinage), aux emplacements calculés par lib/circuit-scenery.js. Au sol, rien ne dépasse de ces emprises : ce sont
 // elles qui arrêtent la voiture.
 
-import { AD_RULES, AD_SLOTS } from '@/lib/ad-slots'
+import { AD_FORMATS, AD_RULES, AD_SLOTS } from '@/lib/ad-slots'
 import { BOARD_DISTANCES, GANTRY, STAND_DEPTH, getScenery } from '@/lib/circuit-scenery'
 import { seededRandom } from '@/lib/noise'
 import { playerGarage } from '@/lib/pit-garage'
@@ -184,8 +184,8 @@ export function buildScenery(THREE, road, resources) {
     const { chunks, bays: allBays, own } = playerGarage(road)
     const mine = (index) => index >= own.first && index < own.first + own.count
     const room = { front, back: back - 3.6, ground: ground - 0.45 }
-    chunks.forEach(({ along, size, level, slope }, chunk) => {
-      const origin = { ...placed(pit, along), y: level }
+    chunks.forEach(({ size, level, slope, origin: frame }, chunk) => {
+      const origin = { ...frame, y: level }
       // Sol des garages, juste sous le béton posé avec la voie (drive-pit.js) : il prend le relais là où la ligne
       // droite s'écarte du bâtiment. Puis l'arrière plein.
       const sill = road.relief ? 0.07 : 0.004 // m au-dessus du pied du tronçon
@@ -204,7 +204,8 @@ export function buildScenery(THREE, road, resources) {
           batch.box('ownAccent', origin, { w: width - 0.5, h: 0.09, d: 0.13, x, y: ground - 0.46, z: front + 0.02 })
           return
         }
-        const team = colour(TEAM_BANDS[Math.floor(number / 2) % TEAM_BANDS.length])
+        // Une écurie par paire de garages ; à Monaco, par bloc de 3 (FIA 2024).
+        const team = colour(TEAM_BANDS[Math.floor(number / (pit.blocks ? 3 : 2)) % TEAM_BANDS.length])
         batch.box('shade', origin, { w: width, h: ground - 0.45, d: 0.1, x, y: (ground - 0.45) / 2, z: back - 3.66 }, colour('#2b3038'))
         // Établi et caisses au fond du garage.
         batch.box('paint', origin, { w: width * 0.5, h: 0.9, d: 0.7, x: x - width * 0.12, y: 0.5, z: back - 4.1 }, team)
@@ -326,6 +327,78 @@ export function buildScenery(THREE, road, resources) {
       batch.box('paint', origin, { w: AD_RULES.length + 0.12, h: AD_RULES.height + 0.12, d: 0.1, y: centre, z: 0.04 }, dark)
       batch.add(`ad${ad.slot}`, adFace, origin, { x: 0, y: centre, z: -0.015 })
     }
+  }
+
+  // ---------------------------------------------------------------- Pubs B, C, D (lib/ad-extras.js)
+  // Une matière par emplacement et par format, créée à la demande. Une seule ligne de texte pour les formats allongés.
+  const adMaterial = (slotIndex, format, ratio, width) => {
+    const name = `ad${format}${slotIndex}`
+    if (!materials[name]) {
+      const slot = AD_SLOTS[slotIndex]
+      const texture = adTexture(THREE, ratio < 0.25 ? { ...slot, lines: [slot.lines.join(' ')] } : slot, ratio, { format: `-${format}`, width })
+      materials[name] = { material: material({ map: texture, roughness: 0.75 }) }
+      resources.push(texture)
+    }
+    return name
+  }
+  // B : passerelle. Pieds en treillis derrière la glissière, tablier qui porte une banderole sur chaque face.
+  if (scenery.adBridge) {
+    const bridge = scenery.adBridge
+    const { clearance, deck, width } = AD_FORMATS.bridge
+    const trackY = heightAt(road, bridge.s)
+    const origin = { x: bridge.x, y: trackY, z: bridge.z, rotation: bridge.heading }
+    const [left, right] = bridge.legs.map((leg) => leg.across)
+    const top = clearance + deck
+    for (const across of [left, right]) {
+      const foot = { x: bridge.x + Math.sin(bridge.heading) * across, z: bridge.z + Math.cos(bridge.heading) * across }
+      const below = trackY - groundY(foot.x, foot.z) + footing // le pied descend jusqu'au sol
+      for (const dx of [-width / 2 + 0.2, width / 2 - 0.2]) {
+        batch.box('metal', origin, { w: 0.16, h: top + below, d: 0.16, x: dx, y: (top - below) / 2, z: across }, steel)
+      }
+      for (let y = 0.6; y < clearance; y += 1.2) batch.box('metal', origin, { w: width - 0.4, h: 0.07, d: 0.07, y, z: across }, steel)
+      batch.box('concrete', origin, { w: width + 0.4, h: 0.5, d: 0.9, y: groundY(foot.x, foot.z) - trackY + 0.1, z: across }, stone, 3)
+    }
+    const span = right - left
+    const middle = (left + right) / 2
+    batch.box('paint', origin, { w: width, h: deck, d: span + 0.4, y: clearance + deck / 2, z: middle }, dark)
+    batch.box('metal', origin, { w: width - 0.2, h: 0.06, d: span, y: top + 1.05, z: middle }, steel) // garde-corps
+    for (let z = left + 0.5; z < right; z += 2) batch.box('metal', origin, { w: 0.05, h: 1.05, d: 0.05, x: -width / 2 + 0.15, y: top + 0.52, z }, steel)
+    const name = adMaterial(bridge.slot, 'passerelle', (deck - 0.3) / (span - 1), 1024)
+    for (const [side, turn] of [[-1, -Math.PI / 2], [1, Math.PI / 2]]) {
+      const face = new THREE.PlaneGeometry(span - 1, deck - 0.3).rotateY(turn)
+      resources.push(face)
+      batch.add(name, face, origin, { x: side * (width / 2 + 0.02), y: clearance + deck / 2, z: middle })
+    }
+  }
+  // C : écran fixe sur deux poteaux, tourné vers les voitures qui arrivent.
+  if (scenery.adScreen) {
+    const screen = scenery.adScreen
+    const { width, height, base } = AD_FORMATS.screen
+    const ground = groundY(screen.x, screen.z)
+    const lift = Math.max(0, heightAt(road, screen.s) - ground) // au niveau de la piste
+    const origin = { x: screen.x, y: ground, z: screen.z, rotation: screen.rotation }
+    const centre = lift + base + height / 2
+    for (const x of [-width / 3, width / 3]) batch.box('metal', origin, { w: 0.35, h: centre + footing, d: 0.35, x, y: (centre - footing) / 2, z: 0.3 }, steel)
+    batch.box('paint', origin, { w: width + 0.3, h: height + 0.3, d: 0.4, y: centre, z: 0.2 }, dark)
+    const face = new THREE.PlaneGeometry(width, height).rotateY(Math.PI)
+    resources.push(face)
+    batch.add(adMaterial(screen.slot, 'ecran', height / width, 768), face, origin, { y: centre, z: -0.02 })
+  }
+  // D : bâches de tribune, face à la piste, au-dessus du public.
+  for (const banner of scenery.adBanners) {
+    const stand = scenery.stands[banner.stand]
+    const { height } = AD_FORMATS.banner
+    const top = stand.rows * RISER
+    const origin = placed(stand)
+    // Sous l'avant du toit ; sans toit, sur deux mâts en haut du mur du fond.
+    const y = banner.roof ? top + 3.5 - 0.45 - height / 2 : top + 1.3 + height / 2
+    const z = banner.roof ? (-STAND_DEPTH / 2) * 0.72 - 0.06 : STAND_DEPTH / 2 - 0.3
+    if (!banner.roof) {
+      for (const x of [-banner.length / 2 + 0.2, banner.length / 2 - 0.2]) batch.box('metal', origin, { w: 0.1, h: height + 0.3, d: 0.1, x, y: top + 1.1 + (height + 0.3) / 2, z: z + 0.08 }, steel)
+    }
+    const face = new THREE.PlaneGeometry(banner.length, height).rotateY(Math.PI)
+    resources.push(face)
+    batch.add(adMaterial(banner.slot, 'bache', height / banner.length, 1024), face, origin, { y, z })
   }
 
   batch.build(group, { ...materials, ...kit.materials }, resources)

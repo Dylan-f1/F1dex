@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { BOARD_DISTANCES, STAND_DEPTH, getScenery, hitsScenery } from '../lib/circuit-scenery.js'
+import { BOARD_DISTANCES, STAND_DEPTH, getScenery, hitsScenery, pitBlocks } from '../lib/circuit-scenery.js'
+import { getPitLane } from '../lib/pit-lane.js'
 import { settingOf } from '../lib/circuit-setting.js'
 import { buildCircuitTrack, buildDriveTrack, createDriveState, pointAt, stepDrive } from '../lib/car-drive.js'
 import { buildTrack } from '../lib/track.js'
@@ -53,12 +54,14 @@ test('aucune tribune, aucun bâtiment des stands, aucun panneau ni arbre sur la 
   for (const [name, road] of roads) {
     const scenery = getScenery(road)
     const edge = road.width / 2
-    const rects = [...scenery.stands, ...(scenery.pit ? [scenery.pit] : [])]
+    // Monaco : les garages sont entre la piste et la voie, derrière une dalle de 1,2 m (lib/pit-lane.js, MONACO_PIT).
+    const { dims } = getPitLane(road)
+    const rects = [...scenery.stands.map((rect) => ({ ...rect, depth: STAND_DEPTH, need: 2 })), ...pitBlocks(scenery.pit).map((rect) => ({ ...rect, depth: dims.garages === 'between' ? rect.depth : STAND_DEPTH, need: dims.garages === 'between' ? dims.slab - 0.2 : 2 }))]
     for (const rect of rects) {
       for (let i = 0; i <= 8; i += 1) {
         for (let j = 0; j <= 4; j += 1) {
-          const point = toWorld(rect, (i / 8 - 0.5) * rect.length, (j / 4 - 0.5) * STAND_DEPTH)
-          assert.ok(gap(road, point.x, point.z) >= edge + 2, `${name} : emprise à ${gap(road, point.x, point.z).toFixed(1)} m de la piste`)
+          const point = toWorld(rect, (i / 8 - 0.5) * rect.length, (j / 4 - 0.5) * rect.depth)
+          assert.ok(gap(road, point.x, point.z) >= edge + rect.need, `${name} : emprise à ${gap(road, point.x, point.z).toFixed(1)} m de la piste`)
         }
       }
     }
