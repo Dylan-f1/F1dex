@@ -103,7 +103,8 @@ export default function DriveHud({ hud, onTouch, onQuit, onNextTyre, onToggleTyr
         <div
           role="img"
           aria-label={hud.phase === 'lights' ? `Feux de départ : ${hud.lights} sur 5 allumés` : 'Départ !'}
-          className="pointer-events-none absolute top-[38%] left-1/2 flex -translate-x-1/2 gap-2 bg-panel/90 px-3 py-2"
+          // Sous 400 px, le panneau des pneus passe sur deux lignes : les feux restent sous la colonne de gauche.
+          className="pointer-events-none absolute top-[38%] left-1/2 flex -translate-x-1/2 gap-2 bg-panel/90 px-3 py-2 max-[399px]:top-[max(38%,12.25rem)]"
         >
           {LIGHTS.map((light) => (
             <span

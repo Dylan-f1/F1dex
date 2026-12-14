@@ -40,15 +40,16 @@ export function TyreStatus({ hud, onToggle }) {
         onClick={(event) => event.detail === 0 && onToggle()}
         className={`pointer-events-auto flex items-stretch bg-panel/90 text-left enabled:active:bg-line ${BUTTON}`}
       >
-        <span aria-hidden="true" className={`flex w-9 items-center justify-center font-display text-[22px] font-extrabold ${className}`}>
+        {/* Sous 400 px, plus étroit : sinon il passe sous la colonne des boutons du milieu (plein écran, son, trajectoire). */}
+        <span aria-hidden="true" className={`flex w-9 items-center justify-center font-display text-[22px] font-extrabold max-[399px]:w-7 ${className}`}>
           {letter}
         </span>
-        <span aria-hidden="true" className="block min-w-[92px] px-2 py-1">
+        <span aria-hidden="true" className="block min-w-[92px] px-2 py-1 max-[399px]:min-w-0 max-[399px]:px-1.5">
           <span className="flex items-baseline gap-1.5">
             <span className="min-w-[2.4em] text-right font-display text-[22px] leading-none font-bold">
               <Digits value={`${percent} %`} spoken={false} />
             </span>
-            <span className="text-[12px] text-mute uppercase">usure</span>
+            <span className="text-[12px] text-mute uppercase max-[399px]:hidden">usure</span>
           </span>
           <span className="mt-1 block h-1 bg-line">
             <span className={`block h-full ${worn ? 'bg-tyre-medium' : 'bg-ink'}`} style={{ width: `${percent}%` }} />
@@ -56,9 +57,9 @@ export function TyreStatus({ hud, onToggle }) {
           <span className="mt-0.5 block text-[12px] whitespace-nowrap text-mute">
             {laps(tyre.age)}
             {pit !== null && !race.finished && (
-              <span className="text-ink">
-                {' '}
-                · arrêt : {next.letter}
+              <span className="text-ink max-[399px]:block">
+                <span className="max-[399px]:hidden"> · </span>
+                arrêt : {next.letter}
                 {canChoose && ' ▾'}
               </span>
             )}

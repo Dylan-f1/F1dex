@@ -379,6 +379,7 @@ ${LIVERY_FRAGMENT_GLSL}`)
     onHud,
     onExit: () => {
       drive.stop()
+      resize() // retour au champ de vision du showroom, comme stopDriving (Échap ne passait pas par là)
       onDriveExit()
     },
   })
