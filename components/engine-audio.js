@@ -3,6 +3,7 @@
 // reste muet sans erreur. Les valeurs jouées viennent de lib/engine-sound.js, les boucles de lib/engine-loop.js.
 
 import { engineLoops, loopWeights } from '@/lib/engine-loop'
+import { DEFAULT_RETRO, shiftNoise } from '@/lib/downshift-sound'
 import { DEFAULT_SOUND, ENGINE_SOUND, engineSound } from '@/lib/engine-sound'
 import { REAL_LOOPS, REAL_PITCH, realRate, realWeights } from '@/lib/real-engine'
 
@@ -14,20 +15,23 @@ const VOICES = [
   { type: 'square', ratio: 2, detune: -9, gain: 0.1 },
 ]
 const LOOP_GAIN = 2.1 // volume des boucles de la version 2, réglé pour égaler la version 1 à plein gaz
-// Claquements d'échappement à un changement de rapport : [retard en s, volume].
-const CRACKS = {
-  down: [[0.004, 2], [0.05, 1.25], [0.095, 0.85]],
-  up: [[0, 0.7]],
-}
-const CRACK = { frequency: 1500, q: 0.7, attack: 0.003, length: 0.042 }
+// Bruits d'échappement des changements de rapport : échantillons calculés par lib/downshift-sound.js (plusieurs tirages,
+// joués à tour de rôle), chacun sur sa propre source, programmés un peu en avance pour ne jamais tomber dans le passé.
+const SHIFT_TAKES = 4
+const SHIFT_LEAD = 0.01 // s
 const SMOOTH = 0.03 // s : constante de temps des variations, assez courte pour entendre les passages de rapport
 const FADE = 0.05 // s : ouverture et fermeture du volume général
 const START_DELAY = 0.02 // s : les boucles partent ensemble, à un instant encore à venir
 const HANDOVER = 0.15 // s : constante de temps du passage du son synthétisé au vrai son (version 3)
 
 // Construit les sources dans `context` et les relie à `destination`. Utilisable avec un contexte hors ligne (tests).
-// `pitch` : hauteur d'ensemble des boucles réelles (version 3, voir lib/real-engine.js).
-export function createEngineVoice(context, destination, { version = DEFAULT_SOUND, pitch = REAL_PITCH.default } = {}) {
+// `pitch` : hauteur d'ensemble des boucles réelles (version 3, voir lib/real-engine.js) ; `retro` : variante du
+// rétrogradage (lib/downshift-sound.js).
+export function createEngineVoice(
+  context,
+  destination,
+  { version = DEFAULT_SOUND, pitch = REAL_PITCH.default, retro = DEFAULT_RETRO } = {},
+) {
   const sources = []
   const start = (node, when) => {
     node.start(when)
@@ -108,7 +112,7 @@ export function createEngineVoice(context, destination, { version = DEFAULT_SOUN
   const whineGain = gainNode(0, destination)
   const whine = oscillator('triangle', whineGain)
 
-  // Bruit blanc en boucle : filtré, il fait le vent et le roulement, et les claquements aux changements de rapport.
+  // Bruit blanc en boucle : filtré, il fait le vent et le roulement.
   const noise = context.createBuffer(1, context.sampleRate * 2, context.sampleRate)
   const samples = noise.getChannelData(0)
   for (let i = 0; i < samples.length; i += 1) samples[i] = Math.random() * 2 - 1
@@ -117,9 +121,37 @@ export function createEngineVoice(context, destination, { version = DEFAULT_SOUN
   hiss.loop = true
   const windGain = gainNode(0, destination)
   hiss.connect(filterNode('bandpass', 600, 0.6, windGain))
-  const crackGain = gainNode(0, destination)
-  hiss.connect(filterNode('bandpass', CRACK.frequency, CRACK.q, crackGain))
   start(hiss)
+
+  // Tirages des bruits de changement de rapport (5 à 15 ms de calcul chacun) : préparés un par un en tâche de fond dès
+  // la création, pour ne pas faire sauter une image au premier passage de rapport ; calculé sur place s'il manque.
+  const shiftBuffers = { up: [], down: [] }
+  let shiftTake = 0
+  function makeShiftBuffer(kind, take) {
+    const samples = shiftNoise(kind, retro, context.sampleRate, take)
+    let buffer = null
+    if (samples) {
+      buffer = context.createBuffer(1, samples.length, context.sampleRate)
+      buffer.getChannelData(0).set(samples)
+    }
+    shiftBuffers[kind][take] = buffer
+    return buffer
+  }
+  function shiftBuffer(kind) {
+    shiftTake = (shiftTake + 1) % SHIFT_TAKES
+    const ready = shiftBuffers[kind][shiftTake]
+    return ready === undefined ? makeShiftBuffer(kind, shiftTake) : ready
+  }
+  const pending = ['up', 'down'].flatMap((kind) => Array.from({ length: SHIFT_TAKES }, (_, take) => [kind, take]))
+  let prepareTimer = 0
+  function prepareNext() {
+    const next = pending.shift()
+    if (!next) return
+    const [kind, take] = next
+    if (shiftBuffers[kind][take] === undefined) makeShiftBuffer(kind, take)
+    prepareTimer = setTimeout(prepareNext, 0)
+  }
+  prepareTimer = setTimeout(prepareNext, 0)
 
   function glide(param, value, time) {
     param.setTargetAtTime(value, time, SMOOTH)
@@ -162,18 +194,18 @@ export function createEngineVoice(context, destination, { version = DEFAULT_SOUN
       glide(windGain.gain, values.windGain, time)
     },
     // `kind` : 'up' ou 'down'.
+    // Rien n'est coupé ni remis à zéro : un nouveau bruit s'ajoute à celui qui finit peut-être encore.
     shift(kind, time = context.currentTime) {
-      const { gain } = crackGain
-      gain.cancelScheduledValues(time)
-      gain.setValueAtTime(0, time)
-      for (const [delay, level] of CRACKS[kind]) {
-        gain.setValueAtTime(0.001, time + delay)
-        gain.linearRampToValueAtTime(level, time + delay + CRACK.attack)
-        gain.exponentialRampToValueAtTime(0.001, time + delay + CRACK.length)
-        gain.setValueAtTime(0, time + delay + CRACK.length + 0.001)
-      }
+      const buffer = shiftBuffer(kind)
+      if (!buffer) return
+      const node = context.createBufferSource()
+      node.buffer = buffer
+      node.connect(destination)
+      node.onended = () => node.disconnect()
+      node.start(Math.max(time, context.currentTime + SHIFT_LEAD))
     },
     stop() {
+      clearTimeout(prepareTimer)
       for (const source of sources) source.stop()
     },
   }
@@ -184,7 +216,7 @@ export function createEngineVoice(context, destination, { version = DEFAULT_SOUN
 const fetchRealLoops = () =>
   Promise.all(REAL_LOOPS.map(({ url }) => fetch(url).then((response) => (response.ok ? response.arrayBuffer() : Promise.reject(new Error(url))))))
 
-export function createEngineAudio(version = DEFAULT_SOUND, { pitch = REAL_PITCH.default } = {}) {
+export function createEngineAudio(version = DEFAULT_SOUND, { pitch = REAL_PITCH.default, retro = DEFAULT_RETRO } = {}) {
   const realBytes = version === '3' ? fetchRealLoops() : null
   realBytes?.catch(() => {})
   let context = null
@@ -220,7 +252,7 @@ export function createEngineAudio(version = DEFAULT_SOUND, { pitch = REAL_PITCH.
       const limiter = context.createDynamicsCompressor()
       master.connect(limiter)
       limiter.connect(context.destination)
-      voice = createEngineVoice(context, master, { version, pitch })
+      voice = createEngineVoice(context, master, { version, pitch, retro })
       voice.apply(engineSound({ rpm: ENGINE_SOUND.idleRpm, throttle: 0, speed: 0 }))
       const opened = context
       realBytes
