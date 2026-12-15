@@ -493,6 +493,37 @@ Cette décision remplace la recommandation C de la section 3 pour le jeu (l'outi
 - **Verdict proposé (à confirmer par Dylan)** : **porte franchie** sur ce qui se mesure sur PC. Reste la mesure
   sur son téléphone (marche à suivre ci-dessous).
 
+### Mesures du 2026-12-15 (Chrome sans écran, carte graphique du PC en d3d11)
+
+Banc : `node engine/scripts/banc-chrome.mjs <racine> <port site> <port cdp> <sortie.json>` (build de `54d37a4`).
+Pour 6 circuits, JS (`/garage`) puis Rust (`?moteur=rust`) sur page neuve : attente entre le clic « Conduire » et
+10 images d'affilée sous 40 ms, puis 5 s d'images à l'arrêt ; en Rust, `bancDecor()` 3 fois et `banc(30)`. Deux
+passages, le second dans l'ordre inverse (Rust d'abord). Résultats bruts : `design/2026-12-15/banc-rust/`.
+
+| Circuit | Décor JS (ms) | Décor Rust (ms) | Gain |
+|---|---|---|---|
+| Monaco | 2 597 à 3 733 | 1 014 à 1 139 | ≈ 2,7× |
+| Suzuka | 1 359 à 2 128 | 247 à 334 | ≈ 5,5× |
+| Spa | 1 612 à 2 390 | 284 à 420 | ≈ 5,5× |
+| Singapour | 333 à 1 338 | 78 à 201 | ≈ 5× |
+| Las Vegas | 953 à 1 556 | 184 à 322 | ≈ 5× |
+| Melbourne | 951 à 1 299 | 185 à 278 | ≈ 5× |
+
+- Décor identique JS / Rust à chaque mesure (`identique` vrai). Tracé (`banc(30)`) : Rust 3,7 à 5,9 ms, JS 6,9 à
+  11,4 ms. Chargement du noyau : 31 à 150 ms. Console sans erreur.
+- À Monaco, il reste ≈ 620 à 720 ms dans `abords` (entourage de la ville, logique JS) : c'est le prochain morceau à
+  porter si on veut descendre.
+- **Attente au clic « Conduire » : pas de gain lisible.** Celui qui passe en second gagne toujours (cache des
+  shaders et du navigateur) : Monaco JS 8,8 s → Rust 4,0 s au premier passage, Rust 7,8 s → JS 4,4 s au second.
+  Le décor de `bancDecor()` coûte en JS plus d'une seconde, mais cette part ne domine pas l'attente réelle au PC
+  (maillages, textures et shaders). Sur un téléphone, où le JS est 3 à 5 fois plus lent, elle peut compter : à
+  mesurer.
+- **Images en conduite : identiques** dans les deux modes (≈ 17 à 23 ms en moyenne, p95 17 à 35 ms, selon la charge
+  du PC). Normal : Rust ne fait ni le rendu ni la physique.
+- **Lecture** : Rust rend la *création* du décor 3 à 6 fois plus rapide. Ce gain sert surtout à se permettre un
+  décor plus dense (plus d'immeubles, d'objets, de détails placés) sans allonger le chargement, et le téléphone.
+  Il ne rend pas l'image plus belle : l'aspect vient de three.js (matières, textures, lumière).
+
 ### Mesure sur le téléphone de Dylan (à faire par lui)
 
 1. Sur le PC : `npm run build` puis `npx next start -H 0.0.0.0 -p 3000` (le téléphone sur le même Wi-Fi). Adresse :
