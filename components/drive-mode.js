@@ -4,13 +4,17 @@
 // Rien n'est ajouté à la scène tant que la conduite n'a pas été lancée une première fois : seuls les calculs et les
 // dessins sont préparés au repos.
 
-import { AMBIANCES, pickAmbiance, sunVector } from '@/lib/ambiance'
+import { ambianceFor, sunVector } from '@/lib/ambiance'
 import { DEFAULT_VIEW } from '@/lib/car-camera'
 import { engineLoops } from '@/lib/engine-loop'
 import { loadBest, saveBest } from '@/lib/best-laps'
 import { ASSISTS, DEFAULT_ASSIST } from '@/lib/car-physics'
 import { DRIVE, buildDriveTrack, chooseNextTyre, createDriveState, groundUnder, pointAt, raceStints, stepDrive, tyreAge } from '@/lib/car-drive'
 import { getFeatures } from '@/lib/circuit-features'
+import { circuitOptions, decorTrial } from '@/lib/circuit-setting'
+import { monacoTrial } from '@/lib/monaco-v2'
+import { monacoRidges } from '@/lib/monaco-v2-relief'
+import { buildMonacoV2 } from './drive-monaco-v2'
 import { getCity, getScenery } from '@/lib/circuit-scenery'
 import { teamKit } from '@/lib/pit-garage'
 import { getPitLane, relOf } from '@/lib/pit-lane'
@@ -28,6 +32,8 @@ import { buildGuide } from './drive-guide'
 import { buildPit } from './drive-pit'
 import { buildCity } from './drive-city'
 import { buildLandmarks } from './drive-landmarks'
+import { buildNight } from './drive-night'
+import { buildWaters } from './drive-water'
 import { buildHarbour } from './drive-harbour'
 import { buildRoad } from './drive-road'
 import { buildScenery } from './drive-scenery'
@@ -124,8 +130,14 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
   const showroomClip = { near: camera.near, far: camera.far }
   const forward = new THREE.Vector3()
   const lookAt = new THREE.Vector3()
-  // Ambiance choisie par l'adresse (?ciel=jour, soir ou couvert) : voir lib/ambiance.js.
-  const ambiance = AMBIANCES[pickAmbiance(window.location.search)]
+  // Décor en essai (?decor=<slug>, docs/CIRCUITS.md) : lu avant tout calcul du décor.
+  decorTrial(window.location.search)
+  // Monaco v2 en essai (?monaco=v2, ou ?monaco=grillage,tours:b…, lib/monaco-v2.js) : sans le paramètre, rien ne change.
+  monacoTrial(window.location.search)
+  // Ambiance choisie par l'adresse (?ciel=jour, soir ou couvert), sinon par le circuit affiché (`night`, `sky` de
+  // lib/circuits/<slug>.js, en LIVE ou en essai), sinon celle par défaut : voir lib/ambiance.js. Revue à chaque circuit.
+  const ambianceOf = (target) => ambianceFor(circuitOptions(target), window.location.search)
+  let ambiance = ambianceOf(road)
   const fill = new THREE.DirectionalLight(FILL_LIGHT.colour, ambiance.fill)
   const skylight = new THREE.HemisphereLight(ambiance.ambient.sky, ambiance.ambient.ground, ambiance.ambient.intensity)
   const shadows = window.matchMedia?.('(pointer: coarse)').matches ? SHADOWS.touch : SHADOWS.fine
@@ -148,17 +160,20 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
     const surfaces = buildRoad(THREE, road, resources, surroundingsGround(road))
     const buildings = buildScenery(THREE, road, resources)
     const city = buildCity(THREE, road, resources)
-    const landmarks = buildLandmarks(THREE, road, resources)
+    const landmarks = buildLandmarks(THREE, road, resources, ambiance.fog.far)
     const harbour = buildHarbour(THREE, road, resources)
     const tunnel = buildTunnel(THREE, road, resources)
     const outskirts = buildSurroundings(THREE, road, resources)
     const pits = buildPit(THREE, road, resources)
     for (const part of [buildings, pits]) part.setColours?.(colours)
     const trees = buildTrees(THREE, road, groundY, ambiance.fog.far, resources)
-    const sky = buildSky(THREE, ambiance, heading, resources)
+    const sky = buildSky(THREE, ambiance, heading, resources, monacoRidges(road))
+    const monacoV2 = buildMonacoV2(THREE, road, resources)
+    const night = buildNight(THREE, road, groundY, resources) // mâts de projecteurs, seulement de nuit
+    const waters = buildWaters(THREE, road, resources) // plans d'eau hors Monaco (`water` du circuit)
     const guide = buildGuide(THREE, road, resources)
     guide.mesh.visible = showLine
-    group.add(sky.group, surfaces.group, guide.mesh, buildings.group, city.group, landmarks.group, harbour.group, tunnel.group, outskirts.group, pits.group, trees.group)
+    group.add(sky.group, surfaces.group, guide.mesh, buildings.group, city.group, landmarks.group, harbour.group, tunnel.group, outskirts.group, pits.group, trees.group, monacoV2.group, night.group, waters.group)
     group.visible = active
     scene.add(group)
     return {
@@ -180,6 +195,7 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
         harbour.update(view)
         outskirts.update(view)
         trees.update(view)
+        monacoV2.update(view)
       },
     }
   }
@@ -195,19 +211,28 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
       normalBias: sun.shadow.normalBias,
       mapSize: sun.shadow.mapSize.clone(),
     }
-    scene.background = new THREE.Color(ambiance.fog.colour)
-    scene.fog = new THREE.Fog(ambiance.fog.colour, ambiance.fog.near, ambiance.fog.far)
+    applyAmbiance()
     scene.add(fill, skylight)
     contact ??= buildContact()
     rig.add(contact.mesh)
-    sun.color.set(ambiance.sun.colour)
-    sun.intensity = ambiance.sun.intensity
     sun.shadow.bias = -0.00005
     sun.shadow.normalBias = 0.04
     setShadowMap(shadows.map, shadows.map)
     const { half } = shadows
     Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: 1, far: SHADOWS.distance * 2 })
     sun.shadow.camera.updateProjectionMatrix()
+  }
+
+  // Ciel, brume et lumières de l'ambiance courante (à l'entrée en conduite, et quand le circuit change en roulant).
+  function applyAmbiance() {
+    scene.background = new THREE.Color(ambiance.fog.colour)
+    scene.fog = new THREE.Fog(ambiance.fog.colour, ambiance.fog.near, ambiance.fog.far)
+    fill.intensity = ambiance.fill
+    skylight.color.set(ambiance.ambient.sky)
+    skylight.groundColor.set(ambiance.ambient.ground)
+    skylight.intensity = ambiance.ambient.intensity
+    sun.color.set(ambiance.sun.colour)
+    sun.intensity = ambiance.sun.intensity
   }
 
   function leaveAtmosphere() {
@@ -251,7 +276,7 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
       engineLoops()
       yield
       yield* textureWarmUps()
-      yield* warmSky(ambiance)
+      yield* warmSky(ambianceOf(target))
     })()
     const later = (run) => {
       if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 100 })
@@ -427,6 +452,9 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
     fill.position.copy(camera.position).y += FILL_LIGHT.lift
     fill.target.position.set(state.x, floor, state.z)
     fill.target.updateMatrixWorld()
+    // Outil de captures (tools/decor/capture.mjs) : il pose sa propre caméra ici, avant le retrait des objets lointains,
+    // qui se fait donc d'après elle. Sans l'outil, `__decorCamera` n'existe pas et rien ne change.
+    window.__decorCamera?.(camera)
     visuals?.update(camera)
   }
 
@@ -576,11 +604,13 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
       const target = next ?? fictive
       if (target === road) return
       road = target
+      ambiance = ambianceOf(target)
       disposeVisuals()
       if (!active) {
         warmUp(target)
         return
       }
+      applyAmbiance()
       visuals = buildVisuals()
       restart()
     },

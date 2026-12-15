@@ -41,7 +41,7 @@ test('les immeubles de Monaco : nombreux, déterministes, à distance de la pist
   assert.deepEqual(getScenery(circuit('monaco')).city.slice(0, 20), city.slice(0, 20))
   const edge = monaco.width / 2
   for (const building of city) {
-    // Les repères (Casino, jardins…) ont leurs propres étages : voir monaco-landmarks.test.js.
+    // Les repères (Casino, jardins…) ont leurs propres étages : voir monaco-landmarks.test.js et monaco-freeze.test.js.
     if (!building.landmark) assert.ok(building.floors >= CITY.floors[0] && building.floors <= CITY.tallest, `${building.floors} étages`)
     for (const point of corners(building)) {
       assert.ok(gap(monaco, point.x, point.z) >= edge + 2, `immeuble à ${gap(monaco, point.x, point.z).toFixed(1)} m de la piste`)

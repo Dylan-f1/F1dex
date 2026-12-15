@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { buildCircuitTrack } from '../lib/car-drive.js'
 import { CITY_PALETTES, LIVE, settingOf } from '../lib/circuit-setting.js'
 import { makeNearest, getScenery } from '../lib/circuit-scenery.js'
-import { getLandmarks } from '../lib/monaco-landmarks.js'
+import { getLandmarks } from '../lib/landmarks.js'
 import { nearPitLane } from '../lib/pit-lane.js'
 import { RELIEF } from '../lib/relief-data.js'
 import { buildTrack } from '../lib/track.js'
@@ -54,8 +54,10 @@ test('une fois validées, les villes ont des immeubles à leur hauteur, et leurs
       assert.ok(buildings.every((building) => building.floors <= CITY_PALETTES[key].tallest), name)
       if (key === '152') {
         const sphere = landmarks.find((landmark) => landmark.kind === 'sphere')
-        assert.ok(sphere && sphere.side === 'left' && sphere.length === 157, 'la Sphere, dans la grande courbe à gauche')
-        const hidden = buildings.filter((building) => Math.hypot(building.x - sphere.x, building.z - sphere.z) < 157 / 2 + 40)
+        // Emprise de 157 m (posée par `plot`), ou raccourcie jusqu'à 100 m si elle est posée par `side` + `s` avec `clear`
+        // (pour la remettre à 117 m de l'axe, 2026-12-15) : le dessin de la Sphere doit alors tenir dans son emprise.
+        assert.ok(sphere && sphere.side === 'left' && sphere.length >= 100 && sphere.length <= 157, 'la Sphere, dans la grande courbe à gauche')
+        const hidden = buildings.filter((building) => Math.hypot(building.x - sphere.x, building.z - sphere.z) < sphere.length / 2 + 40)
         assert.equal(hidden.length, 0, 'aucun immeuble autour de la Sphere : elle se voit depuis la route')
       }
       if (key === '61') {

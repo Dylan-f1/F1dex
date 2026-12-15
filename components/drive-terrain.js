@@ -7,10 +7,12 @@ export const GRASS_TILE = 7 // m par répétition de la texture
 const FLAT_CELL = 24 // m, maille du sol d'un circuit sans relief
 
 // Multiplicateur de couleur de l'herbe en (x, z) ; `rise` : 0 au point bas, 1 au point haut.
-function makeTint(THREE, ground) {
+// `grass` : { lush, dry } d'une herbe propre au circuit (réglage `grass`, capacité commune du 2026-12-15), bandes de tonte
+// gardées ; sans lui, les teintes d'avant.
+function makeTint(THREE, ground, grass = null) {
   const noise = createNoise('prairie')
-  const dry = new THREE.Color(ground?.dry ?? '#e6d9a8')
-  const lush = new THREE.Color(ground?.lush ?? '#d2f0c4')
+  const dry = new THREE.Color(ground?.dry ?? grass?.dry ?? '#e6d9a8')
+  const lush = new THREE.Color(ground?.lush ?? grass?.lush ?? '#d2f0c4')
   const colour = new THREE.Color()
   return (x, z, rise) => {
     const patch = fbm(noise, x / 90, z / 90, 4)
@@ -40,8 +42,8 @@ function addGrid(mesh, minX, minZ, cellX, cellZ, columns, rows, heightOf) {
 // sol au-delà. `ground` : { lush, dry } pour un sol qui n'est pas de l'herbe (ville). `around` (Monaco,
 // lib/monaco-surroundings.js) : { sea(x, z) → part tirée vers le fond de la mer `bed`, bed }.
 // Renvoie { mesh, level } où `level` est l'altitude du sol au loin.
-export function buildTerrainMesh(THREE, terrain, relief, bounds, margin, material, resources, ground, around = null) {
-  const tint = makeTint(THREE, ground)
+export function buildTerrainMesh(THREE, terrain, relief, bounds, margin, material, resources, ground, around = null, grass = null) {
+  const tint = makeTint(THREE, ground, grass)
   // Sol tiré vers le fond de la mer : rive en pente, puis le fond.
   const lowered = (x, z, y) => {
     if (!around?.sea) return y

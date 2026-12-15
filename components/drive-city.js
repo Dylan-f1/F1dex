@@ -8,6 +8,7 @@ import { CITY } from '@/lib/city-layout'
 import { seededRandom } from '@/lib/noise'
 import { getTerrain } from '@/lib/terrain'
 import { createBatch } from './drive-batch'
+import { lightWindows } from './drive-night'
 import { facadeTexture, shopTexture, towerTexture } from './drive-textures'
 
 const REACH = 800 // m : au-delà (moins le rayon de la case), les immeubles ne sont plus dessinés
@@ -76,6 +77,9 @@ export function buildCity(THREE, road, resources) {
     roof: { material: material({ roughness: 0.82, side: THREE.DoubleSide }), cast: true },
     paint: { material: material({ roughness: 0.85 }), cast: true },
   }
+  // De nuit (`night` du circuit, lib/night.js) : une partie des fenêtres s'allume. Sinon rien ne change.
+  lightWindows(THREE, road, materials.facade.material, towers ? 'tower' : 'facade', resources)
+  lightWindows(THREE, road, materials.shop.material, towers ? 'tower' : 'shop', resources)
   const tone = new THREE.Color()
   const flat = new THREE.Color('#9d978c')
 
