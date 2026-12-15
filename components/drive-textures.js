@@ -159,6 +159,78 @@ function concrete() {
   })
 }
 
+// Carrelage du tunnel de Monaco (paroi côté terre) : carreaux de 30 × 15 cm (4 × 8 par répétition de 1,2 m), joints
+// gris, un ton par carreau, quelques carreaux plus sombres ou fendus, et la crasse grasse des pots d'échappement qui
+// voile le tout. Blanc cassé : la teinte vient de la couleur des sommets (TUNNEL.gallery.tile).
+function tunnelTiles() {
+  const noise = createNoise('carrelage')
+  const random = seededRandom('carrelage-pose')
+  const across = 4
+  const down = 8
+  const tones = Array.from({ length: across * down }, () => (random() < 0.08 ? -0.6 - random() * 0.4 : random() - 0.5))
+  const cracked = tones.map(() => random() < 0.06)
+  return drawing('carrelage', 512, 512, function* (context, width, height) {
+    yield* paintPixels(context, width, height, (u, v) => {
+      const cu = u * across
+      const cv = v * down
+      const column = Math.floor(cu)
+      const row = Math.floor(cv)
+      const eu = cu - column
+      const ev = cv - row
+      const joint = eu < 0.03 || eu > 0.97 || ev < 0.05 || ev > 0.95
+      const tone = tones[row * across + column]
+      const grime = fbm(noise, u * 3, v * 3, 4, 3)
+      const grain = noise(u * 256, v * 256, 256)
+      // Reflet du vernis, plus clair au milieu du carreau.
+      const glaze = (1 - Math.abs(eu - 0.5) * 2) * (1 - Math.abs(ev - 0.5) * 2) * 10
+      const value = 238 + tone * 16 + glaze - Math.max(0, grime - 0.45) * 90 + (grain - 0.5) * 8
+      return joint ? [value - 80, value - 80, value - 78] : [value, value - 2, value - 6]
+    })
+    context.strokeStyle = 'rgba(70,64,56,0.55)'
+    context.lineWidth = 1.2
+    tones.forEach((_, at) => {
+      if (!cracked[at]) return
+      const x = (at % across) * (width / across)
+      const y = Math.floor(at / across) * (height / down)
+      context.beginPath()
+      context.moveTo(x + random() * 30, y)
+      context.lineTo(x + 40 + random() * 40, y + 30 + random() * 30)
+      context.lineTo(x + 70 + random() * 50, y + height / down)
+      context.stroke()
+    })
+  })
+}
+
+// Béton du tunnel (plafond, coque, piliers) : joints de coffrage tous les 1,5 m, plaques de suie plus denses par
+// endroits, coulures d'eau. Répété tous les 6 m.
+function tunnelConcrete() {
+  const noise = createNoise('beton-tunnel')
+  const random = seededRandom('beton-tunnel-coulures')
+  return drawing('beton-tunnel', 512, 512, function* (context, width, height) {
+    yield* paintPixels(context, width, height, (u, v) => {
+      const patch = fbm(noise, u * 4, v * 4, 5, 4)
+      const soot = fbm(noise, u * 2 + 9.1, v * 2 + 3.7, 4, 2)
+      const grain = noise(u * 256, v * 256, 256)
+      const value = 205 + (patch - 0.5) * 50 + (grain - 0.5) * 22 - Math.max(0, soot - 0.42) * 170
+      return [value, value - 3, value - 8]
+    })
+    context.fillStyle = 'rgba(40,38,36,0.45)'
+    for (let k = 0; k < 4; k += 1) context.fillRect((k * width) / 4, 0, 2, height)
+    context.fillRect(0, 0, width, 2)
+    context.fillRect(0, height / 2, width, 1)
+    // Coulures qui partent des joints.
+    for (let k = 0; k < 14; k += 1) {
+      const x = Math.floor(random() * 4) * (width / 4) + 3 + random() * 10
+      const top = random() * height
+      const fade = context.createLinearGradient(0, top, 0, top + 60 + random() * 120)
+      fade.addColorStop(0, 'rgba(48,44,38,0.35)')
+      fade.addColorStop(1, 'rgba(48,44,38,0)')
+      context.fillStyle = fade
+      context.fillRect(x, top, 3 + random() * 6, 180)
+    }
+  })
+}
+
 // Mur de soutènement en pierre de taille (Monaco) : quatre assises de blocs clairs décalés, joints sombres, grain.
 // Répété tous les 3 m : une assise fait donc environ 0,75 m.
 function masonry() {
@@ -1218,6 +1290,8 @@ export const grassTexture = (THREE) => toTexture(THREE, grass())
 export const gravelTexture = (THREE) => toTexture(THREE, gravel())
 export const concreteTexture = (THREE) => toTexture(THREE, concrete())
 export const pavementTexture = (THREE) => toTexture(THREE, pavement())
+export const tunnelTileTexture = (THREE) => toTexture(THREE, tunnelTiles())
+export const tunnelConcreteTexture = (THREE) => toTexture(THREE, tunnelConcrete())
 export const masonryTexture = (THREE) => toTexture(THREE, masonry())
 export const leafTexture = (THREE) => toTexture(THREE, leaves(), once)
 export const needleTexture = (THREE) => toTexture(THREE, needles(), once)
@@ -1246,7 +1320,7 @@ export const stoneShopTexture = (THREE) => toTexture(THREE, stoneShop())
 
 // Préparation au repos de ces dessins, tranche par tranche : le premier « Conduire » n'a plus à les peindre.
 export function* textureWarmUps() {
-  for (const make of [asphalt, grass, gravel, concrete, masonry, leaves, needles, fence, tyres, contact, facade, shop, tower, water, barrier, stoneFacade, stoneShop, facadeAtlas, towerAtlas, stoneAtlas, shopAtlas, pavement]) {
+  for (const make of [asphalt, grass, gravel, concrete, masonry, leaves, needles, fence, tyres, contact, facade, shop, tower, water, barrier, stoneFacade, stoneShop, facadeAtlas, towerAtlas, stoneAtlas, shopAtlas, pavement, tunnelTiles, tunnelConcrete]) {
     yield* make().steps
     yield
   }

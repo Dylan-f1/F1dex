@@ -7,6 +7,7 @@
 // ne dépasse de l'emprise au sol.
 
 import circuit from '@/lib/circuits/spa'
+import { createStandKit } from '../drive-stand-kit'
 
 // Choix de Dylan à faire (page de choix design/2026-12-14/vague2/spa/choix.html), un réglage par point, 'A' par défaut.
 // `?spa=B` dans l'adresse essaie les trois en B sans rien changer (comme `?silverstone=B`), à retirer après le choix.
@@ -42,6 +43,7 @@ export default function builders(kit) {
   const standRoofs = all ? 'B' : STAND_ROOFS
   const pits = all ? 'B' : PITS
   const specs = new Map(circuit.landmarks.map((spec) => [spec.id, spec]))
+  const standKit = createStandKit(THREE, batch, { seat: 'paint', metal: 'paint', dark: 'paint', concrete: 'paint', lamp: 'paint' })
   const own = (geometry) => {
     resources.push(geometry)
     return geometry
@@ -101,11 +103,24 @@ export default function builders(kit) {
     const steps = Math.max(5, Math.round((depth - 2) / 1.6))
     const run = (depth - 2) / steps
     plinth(origin, landmark, low, high + 0.3, tone(CONCRETE, 0.03))
+    // Gradins de béton, une rangée de sièges par marche (2026-12-15), escaliers tous les 12 m avec main courante.
+    const riser = rise / steps
+    const aisles = []
+    for (let at = -length / 2 + 6; at < length / 2 - 3; at += 12) aisles.push(at)
+    const skip = aisles.map((at) => [at - 0.7, at + 0.7])
+    const seatColour = tone(SEATS)
     for (let step = 0; step < steps; step += 1) {
-      const y = high + 1.2 + (rise * (step + 1)) / steps
-      batch.box('paint', origin, { w: length - 1, h: y - high, d: run, z: front + run * (step + 0.5), y: (high + y) / 2 }, tone(step % 2 ? SEATS : CONCRETE, 0.02))
+      const y = high + 1.2 + riser * (step + 1)
+      const z = front + run * (step + 0.5)
+      batch.box('paint', origin, { w: length - 1, h: y - high, d: run, z, y: (high + y) / 2 }, tone(CONCRETE, 0.03))
+      standKit.seats(origin, { y: y + 0.42, z: z + run * 0.1, from: -length / 2 + 0.5, to: length / 2 - 0.5, lift: 0.42, skip, colour: seatColour, random })
+      for (const at of aisles) batch.box('paint', origin, { w: 1.2, h: riser / 2, d: run / 2, x: at, z: z - run / 4, y: y + riser / 4 }, tone(CONCRETE, 0.03))
+    }
+    for (const at of aisles) {
+      standKit.rail(origin, { x: at, from: [high + 1.2 + riser, front + run * 0.5], to: [high + 1.2 + rise, front + run * (steps - 0.5)], colour: tone(STEEL), posts: Math.max(2, Math.round(steps / 2)) })
     }
     const back = high + 1.2 + rise
+    standKit.backFrame(origin, { from: -length / 2, to: length / 2, z: depth / 2, bottom: high, top: back + 1.4, colour: tone(CONCRETE, 0.03) })
     batch.box('paint', origin, { w: length, h: back + 1.4 - high, d: 0.5, z: depth / 2 - 0.25, y: (high + back + 1.4) / 2 }, tone(CONCRETE))
     for (const end of [-1, 1]) batch.box('paint', origin, { w: 0.5, h: back - high, d: depth - 1, x: end * (length / 2 - 0.25), z: 0.5, y: (high + back) / 2 }, tone(CONCRETE))
     batch.box('paint', origin, { w: length, h: 1.2, d: 0.3, z: -depth / 2 + 0.3, y: high + 0.6 }, tone(CONCRETE))
@@ -123,6 +138,7 @@ export default function builders(kit) {
     }
     const span = Math.hypot(depth, roofFront - roofBack)
     batch.box('roof', origin, { w: length, h: 0.5, d: span, y: (roofBack + roofFront) / 2, tiltX: Math.atan2(roofFront - roofBack, depth) }, tone(WHITE))
+    standKit.roofFittings(origin, { from: -length / 2, to: length / 2, y: roofFront - 0.6, z: -depth / 2 + 1.5, every: 8, steel: tone(STEEL), lamp: tone('#fff4d6'), dark: tone(DOOR) })
   }
 
   // Stands de l'Endurance : rangée basse de garages, portes vers la piste, toit plat (6 m : jugement).

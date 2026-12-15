@@ -605,3 +605,18 @@ Reçus par le bouton « Envoyer à Claude » (texte brut dans `design/retours/bo
   - `breakTiling` (shader) : mélange de deux échelles de la texture et clarté modulée à grande échelle, sur le sol et le gravier, pour ne plus voir le motif revenir tous les 7 m.
   - Vérifié : 446 tests, lint, build, captures Monaco, Singapour, Spa et Las Vegas (`design/2026-12-15/matieres/apres/`), console propre, durée d'image à Monaco identique avant et après (16,59 ms ; Chrome sans écran est plafonné à 60 images/s, donc seule une chute se verrait). **Non vérifié** : téléphone, GPU faible, Interlagos ; anciennes textures (`facadeTexture`, etc.) gardées pour le tunnel, les repères et les abords de Monaco, pas encore enrichies.
 - **Pages de choix supprimées (2026-12-15, demande de Dylan)** : celles déjà tranchées : `choix-1` (2026-12-06), `choix-piscine`, `choix-pubs-stands`, Monaco 2026-11-30 et 2026-12-01 (`choix-2`), et Singapour, Las Vegas, Bakou, Djeddah, Monza, Spa, Interlagos, Austin, Melbourne (dans circuits et dans leurs copies), 23 fichiers HTML. Captures et `design/retours/boite.log` gardés. Les liens correspondants du sommaire du matin sont morts. **Gardées** (en attente) : Casino, Blender, Sculta, Monaco v2, Silverstone, Suzuka, Spielberg, Zandvoort, sommaire du matin, nouveaux stands de Monaco (`Projet-Front-r-monaco-stands/design/2026-12-15/retours/monaco-stands/choix.html`).
+
+## 2026-12-15 — Tunnel et tribunes détaillés (demande de Dylan : « fais le tunnel et les tribunes »)
+
+- **Tribunes** : nouveau kit commun `components/drive-stand-kit.js` (sièges coques un par un, main courante des
+  escaliers, vomitoires, projecteurs et haut-parleurs sous le toit, piliers au dos). Branché sur les tribunes
+  génériques (`drive-scenery.js` : public assis sur les sièges, 0,5 m entre places, 66 % occupées) et sur les tribunes
+  réelles de Spa (`components/circuits/spa.js`). Les autres circuits qui dessinent leurs propres tribunes ne l'ont pas
+  encore. Béton des tribunes avec `breakTiling`.
+- **Tunnel de Monaco** : carrelage dessiné (30 × 15 cm, carreaux fendus, crasse), béton noirci (joints de coffrage,
+  suie, coulures), boîtiers des luminaires, chemin de câbles et conduite, ventilateurs par paires tous les 70 m,
+  panneaux verts d'issue de secours tous les 50 m, niches d'appel orange tous les 100 m. Jugement de Claude, photos
+  du tunnel Louis II [À FOURNIR] ; la taille des ventilateurs est à juger par Dylan.
+- Vérifié : 446 tests, lint, build, captures (Monaco, Spa en `?decor=spa`, Suzuka) avec console propre :
+  `design/2026-12-15/tunnel-tribunes/`. Non vérifié : téléphone, fluidité mesurée. Non commité.
+- Photos de F1 pour Tripo (Commons, licences libres, crédits) : `design/references/f1-tripo/`.

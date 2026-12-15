@@ -10,15 +10,16 @@ import { heightAt } from '@/lib/relief'
 import { getTerrain } from '@/lib/terrain'
 import { createBatch } from './drive-batch'
 import { createGarageMaterials, furnishGarage } from './drive-garage'
-import { adTexture, boardTexture, concreteTexture } from './drive-textures'
+import { createStandKit } from './drive-stand-kit'
+import { adTexture, boardTexture, breakTiling, concreteTexture } from './drive-textures'
 
 const RISER = 0.8 // m de hauteur par rang de gradins
 // En relief : les longues constructions sont découpées en tronçons posés chacun à son altitude, avec des fondations.
 // (Ceux du bâtiment des stands viennent de lib/pit-garage.js.)
 const CHUNK = { stand: 15 } // m
 const FOOTING = 2.5 // m sous le sol
-const SEAT_SPACING = 0.64 // m entre deux places
-const SEAT_FILL = 0.8 // part des places occupées
+const SEAT_SPACING = 0.5 // m entre deux places (celui des sièges de components/drive-stand-kit.js)
+const SEAT_FILL = 0.66 // part des places occupées
 const AISLE = { every: 11, width: 1.2 } // m : escaliers entre les blocs de places
 const PEOPLE_REACH = 330 // m : au-delà, le public n'est plus dessiné
 
@@ -27,6 +28,18 @@ const SKIN = ['#e8bb93', '#c98f67', '#9b6a47', '#f1cba9', '#6d4a33']
 const SEATS = ['#1f4f9c', '#1f4f9c', '#b9232c', '#d9dde2']
 // Bandeaux au-dessus des garages : des teintes d'écuries, sans logo ni nom.
 const TEAM_BANDS = ['#3671c6', '#e8002d', '#27f4d2', '#ff8000', '#229971', '#ff87bc', '#64c4ff', '#6692ff', '#b6babd', '#52e252']
+
+// [a, b] privé des intervalles `holes` (triés, dans [a, b]) : les morceaux qui restent.
+function spans(a, b, holes) {
+  const out = []
+  let at = a
+  for (const [h0, h1] of [...holes].sort((p, q) => p[0] - q[0])) {
+    if (h0 > at) out.push([at, h0])
+    at = Math.max(at, h1)
+  }
+  if (at < b) out.push([at, b])
+  return out
+}
 
 export function buildScenery(THREE, road, resources) {
   const group = new THREE.Group()
@@ -58,11 +71,12 @@ export function buildScenery(THREE, road, resources) {
   }
   resources.push(concrete)
   const materials = {
-    concrete: { material: material({ map: concrete, roughness: 0.92 }), cast: true },
+    concrete: { material: breakTiling(material({ map: concrete, roughness: 0.92 })), cast: true },
     paint: { material: material({ roughness: 0.7 }), cast: true },
     metal: { material: material({ roughness: 0.45, metalness: 0.3 }), cast: true },
     glass: { material: material({ roughness: 0.12, metalness: 0.35 }) },
     shade: { material: material({ roughness: 1 }) }, // intérieurs : ne projettent pas d'ombre
+    lamp: { material: (() => { const made = new THREE.MeshBasicMaterial({ vertexColors: true }); resources.push(made); return made })(), cast: false, receive: false },
   }
   const stone = colour('#c9c8c2')
   const stoneDark = colour('#98968f')
@@ -71,6 +85,9 @@ export function buildScenery(THREE, road, resources) {
   const dark = colour('#22272f')
   const red = colour('#c8241b')
   const kit = createGarageMaterials(THREE, resources)
+  const standKit = createStandKit(THREE, batch, { seat: 'paint', metal: 'metal', dark: 'shade', concrete: 'concrete', lamp: 'lamp' })
+  const lampLight = colour('#fff4d6')
+  const hollow = colour('#15171b')
 
   // ---------------------------------------------------------------- Tribunes
   const crowds = [] // un groupe de spectateurs par tronçon : { torsos, heads, x, y, z }
@@ -101,17 +118,36 @@ export function buildScenery(THREE, road, resources) {
       for (let at = -stand.length / 2 + AISLE.every / 2; at < stand.length / 2; at += AISLE.every) {
         if (at >= along + from && at < along - from) aisles.push(at - along)
       }
+      // Vomitoires : un bloc de places sur trois, au milieu des gradins, entre deux escaliers.
+      const exitRow = Math.floor(stand.rows / 2)
+      const exits = aisles.filter((_, k) => (k + chunk) % 3 === 1).map((aisle) => aisle + AISLE.every / 2).filter((x) => x < -from - 1.6)
+      const exitSkip = exits.map((x) => [x - 1.3, x + 1.3])
       for (let row = 0; row < stand.rows; row += 1) {
         const height = (row + 1) * RISER
         const z = front + (row + 0.5) * rowDepth
-        batch.box('concrete', origin, { w: size, h: height + footing, d: rowDepth, y: (height - footing) / 2, z }, row % 2 ? stone : stoneDark, 3)
-        // Banquette et dossiers.
-        batch.box('paint', origin, { w: size, h: 0.12, d: 0.34, y: height + 0.28, z: z + 0.1 }, seatColour)
-        batch.box('paint', origin, { w: size, h: 0.36, d: 0.07, y: height + 0.46, z: z + 0.34 }, seatColour)
+        // Sous un vomitoire, la rangée est abaissée au niveau de celle de devant : c'est le palier où il débouche.
+        const pieces = row === exitRow - 1 ? spans(from, -from, exitSkip) : [[from, -from]]
+        for (const [a, b] of pieces) {
+          batch.box('concrete', origin, { w: b - a, h: height + footing, d: rowDepth, x: (a + b) / 2, y: (height - footing) / 2, z }, row % 2 ? stone : stoneDark, 3)
+        }
+        if (pieces.length > 1) {
+          for (const [a, b] of exitSkip) batch.box('concrete', origin, { w: b - a, h: height - RISER + footing, d: rowDepth, x: (a + b) / 2, y: (height - RISER - footing) / 2, z }, stoneDark, 3)
+        }
+        // Poutre des sièges (elle donne la couleur de loin), puis les sièges un par un (2026-12-15).
+        for (const [a, b] of pieces) batch.box('paint', origin, { w: b - a, h: 0.12, d: 0.34, x: (a + b) / 2, y: height + 0.28, z: z + 0.1 }, seatColour)
+        const skip = [...aisles.map((aisle) => [aisle - AISLE.width / 2, aisle + AISLE.width / 2]), ...(row === exitRow - 1 ? exitSkip : [])]
+        standKit.seats(origin, { y: height + 0.42, z: z + 0.06, from, to: -from, lift: 0.08, skip, colour: seatColour, random })
         for (const aisle of aisles) {
           batch.box('concrete', origin, { w: AISLE.width, h: 0.62, d: 0.5, x: aisle, y: height + 0.31, z: z + 0.12 }, stone, 3)
         }
       }
+      for (const aisle of aisles) {
+        standKit.rail(origin, { x: aisle, from: [RISER, front + rowDepth * 0.5], to: [stand.rows * RISER, back - rowDepth * 0.5], colour: steel, posts: Math.max(2, Math.round(stand.rows / 2)) })
+      }
+      for (const x of exits) {
+        standKit.vomitory(origin, { x, y: (exitRow - 1) * RISER, z: front + exitRow * rowDepth, height: RISER * 2 - 0.15, colour: stone, steel, dark: hollow })
+      }
+      standKit.backFrame(origin, { from, to: -from, z: back, bottom: -footing, top: top + 1.1, colour: stoneDark })
       // Muret de devant, mur du fond, joues aux deux extrémités.
       batch.box('paint', origin, { w: size, h: 1.1 + footing, d: 0.16, y: (1.1 - footing) / 2, z: front + 0.08 }, white)
       batch.box('paint', origin, { w: size, h: 0.24, d: 0.18, y: 0.72, z: front + 0.08 }, red)
@@ -128,6 +164,7 @@ export function buildScenery(THREE, road, resources) {
         const roofY = top + 3.5
         batch.box('metal', origin, { w: size + 0.1, h: 0.16, d: STAND_DEPTH * 0.86, y: roofY + 0.28, z: STAND_DEPTH * 0.07, tiltX: 0.07 }, white)
         batch.box('paint', origin, { w: size + 0.1, h: 0.55, d: 0.14, y: roofY - 0.1, z: front * 0.72 }, dark)
+        standKit.roofFittings(origin, { from, to: -from, y: roofY - 0.35, z: front * 0.72 + 0.5, steel, lamp: lampLight, dark })
         for (let x = from + 0.4; x < -from; x += 5) {
           batch.box('metal', origin, { w: 0.14, h: 0.24, d: STAND_DEPTH * 0.84, x, y: roofY + 0.1, z: STAND_DEPTH * 0.07, tiltX: 0.07 }, steel)
           batch.box('metal', origin, { w: 0.22, h: roofY + 0.7 + footing, d: 0.22, x, y: (roofY + 0.7 - footing) / 2, z: back - 0.35 }, steel)
@@ -140,8 +177,9 @@ export function buildScenery(THREE, road, resources) {
       for (let row = 0; row < stand.rows; row += 1) {
         for (let x = from + SEAT_SPACING / 2; x < -from; x += SEAT_SPACING) {
           if (aisles.some((aisle) => Math.abs(x - aisle) < AISLE.width / 2 + 0.2)) continue
+          if (row === exitRow - 1 && exitSkip.some(([e0, e1]) => x > e0 - 0.25 && x < e1 + 0.25)) continue
           if (random() > SEAT_FILL) continue
-          seats.push({ x: x + (random() - 0.5) * 0.12, y: (row + 1) * RISER + 0.58 + (random() - 0.5) * 0.12, z: front + (row + 0.5) * rowDepth + 0.08 })
+          seats.push({ x: x + (random() - 0.5) * 0.06, y: (row + 1) * RISER + 0.58 + (random() - 0.5) * 0.12, z: front + (row + 0.5) * rowDepth + 0.08 })
         }
       }
       if (seats.length === 0) return

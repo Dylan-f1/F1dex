@@ -12,7 +12,7 @@ import { seededRandom } from '@/lib/noise'
 import { heightAt } from '@/lib/relief'
 import { TUNNEL, galleryPillars, galleryProfile, getTunnel, roofPlan } from '@/lib/tunnel'
 import { createBatch } from './drive-batch'
-import { concreteTexture, facadeTexture, masonryTexture } from './drive-textures'
+import { breakTiling, facadeTexture, masonryTexture, tunnelConcreteTexture, tunnelTileTexture } from './drive-textures'
 
 const TILE = 6 // m par répétition de la texture
 const RING_STEP = 5 // m entre deux anneaux de la galerie
@@ -26,8 +26,10 @@ export function buildTunnel(THREE, road, resources) {
   const group = new THREE.Group()
   const tunnel = getTunnel(road)
   if (!tunnel) return { group }
-  const concrete = concreteTexture(THREE)
-  resources.push(concrete)
+  // Béton noirci et carrelage (2026-12-15) : joints de coffrage, suie, coulures ; carreaux de 30 × 15 cm.
+  const concrete = tunnelConcreteTexture(THREE)
+  const tiles = tunnelTileTexture(THREE)
+  resources.push(concrete, tiles)
   const material = (settings) => {
     const made = new THREE.MeshStandardMaterial(settings)
     resources.push(made)
@@ -92,20 +94,31 @@ export function buildTunnel(THREE, road, resources) {
   sweep('shell', galleryProfile(TUNNEL.shell), { tint: OUTER })
   const edge = -(TUNNEL.half + 0.4)
   sweep('lining', [[edge, -0.5], [edge, parapet], [edge + 0.5, parapet], [edge + 0.5, -0.5]], { tint: INNER })
-  flush('tiles', {})
-  flush('lining', { map: concrete })
-  flush('shell', { map: concrete })
+  // Chemin de câbles et conduite le long de la paroi carrelée, sous le plafond.
+  const land = TUNNEL.half
+  sweep('tray', [[land - 0.02, ceiling - 1.15], [land - 0.4, ceiling - 1.15], [land - 0.4, ceiling - 1.02]], { tint: '#7d8287' })
+  sweep('tray', [[land - 0.02, ceiling - 0.55], [land - 0.18, ceiling - 0.55], [land - 0.18, ceiling - 0.4], [land - 0.02, ceiling - 0.4]], { tint: '#9a8f78' })
+  flush('tiles', { map: tiles, roughness: 0.55 })
+  const lining = flush('lining', { map: concrete })
+  const shell = flush('shell', { map: concrete })
+  for (const mesh of [lining, shell]) if (mesh) breakTiling(mesh.material)
+  flush('tray', { roughness: 0.5, metalness: 0.4 })
   const posts = createBatch(THREE)
   for (const at of galleryPillars(road)) {
     const index = indexAt(road, at)
     const spot = offsetPoint(road, index, -(TUNNEL.half + 0.4 + pillar / 2))
     posts.box('pillar', { x: spot.x, y: 0, z: spot.z, rotation: pointAt(road, at).heading }, { w: pillar, h: ceiling + 2, d: pillar, y: level(at) + ceiling / 2 - 1 }, new THREE.Color(INNER))
   }
-  posts.build(group, { pillar: { material: material({ vertexColors: true, map: concrete, roughness: 0.95 }), cast: true } }, resources)
+  posts.build(group, { pillar: { material: breakTiling(material({ vertexColors: true, map: concrete, roughness: 0.95 })), cast: true } }, resources)
 
   // Luminaires : deux files de barres claires au plafond.
   const batch = createBatch(THREE)
   const lamp = new THREE.Color('#fff2cc')
+  const housing = new THREE.Color('#3b3f44')
+  const fanGrey = new THREE.Color('#8d9297')
+  const hollow = new THREE.Color('#121417')
+  const exitGreen = new THREE.Color('#1f9e57')
+  const sosOrange = new THREE.Color('#d8752a')
   const { every, inset } = TUNNEL.lamps
   const lampAcross = TUNNEL.half - inset
   for (let s = tunnel.from + every; s < tunnel.to - 2; s += every) {
@@ -115,12 +128,49 @@ export function buildTunnel(THREE, road, resources) {
     const rotation = Math.atan2(-(ahead.z - here.z), ahead.x - here.x)
     for (const side of [-1, 1]) {
       const spot = offsetPoint(road, index, side * lampAcross)
-      batch.box('lamp', { x: spot.x, y: 0, z: spot.z, rotation }, { w: 1.9, h: 0.1, d: 0.34, y: level(s) + ceiling - 0.1 }, lamp)
+      batch.box('lamp', { x: spot.x, y: 0, z: spot.z, rotation }, { w: 1.9, h: 0.1, d: 0.34, y: level(s) + ceiling - 0.16 }, lamp)
+      // Boîtier de métal autour du tube.
+      batch.box('metal', { x: spot.x, y: 0, z: spot.z, rotation }, { w: 2.1, h: 0.14, d: 0.5, y: level(s) + ceiling - 0.07 }, housing)
     }
+  }
+  // Équipements (2026-12-15, jugement de Claude d'après des tunnels routiers, photos du tunnel Louis II [À FOURNIR]) :
+  // ventilateurs par paires sous le plafond, panneaux verts d'issue de secours et niches d'appel orange côté terre.
+  const fan = new THREE.CylinderGeometry(0.42, 0.42, 2.8, 16).rotateZ(Math.PI / 2)
+  const fanMouth = new THREE.CylinderGeometry(0.35, 0.35, 2.82, 16, 1, true).rotateZ(Math.PI / 2)
+  resources.push(fan, fanMouth)
+  const frameAt = (s, across) => {
+    const index = indexAt(road, s)
+    const ahead = offsetPoint(road, indexAt(road, s + 1), 0)
+    const here = offsetPoint(road, index, 0)
+    const spot = offsetPoint(road, index, across)
+    return { x: spot.x, y: 0, z: spot.z, rotation: Math.atan2(-(ahead.z - here.z), ahead.x - here.x) }
+  }
+  for (let s = tunnel.from + 45; s < tunnel.to - 30; s += 70) {
+    for (const across of [-3.4, 3.4]) {
+      const origin = frameAt(s, across)
+      batch.add('metal', fan, origin, { y: level(s) + ceiling - 0.62 }, fanGrey)
+      batch.add('hollow', fanMouth, origin, { y: level(s) + ceiling - 0.62 }, hollow)
+      batch.box('metal', origin, { w: 0.1, h: 0.2, d: 0.1, x: -0.8, y: level(s) + ceiling - 0.1 }, housing)
+      batch.box('metal', origin, { w: 0.1, h: 0.2, d: 0.1, x: 0.8, y: level(s) + ceiling - 0.1 }, housing)
+    }
+  }
+  for (let s = tunnel.from + 20; s < tunnel.to - 10; s += 50) {
+    const origin = frameAt(s, TUNNEL.half - 0.04)
+    batch.box('lamp', origin, { w: 0.62, h: 0.3, d: 0.06, y: level(s) + 2.7 }, exitGreen)
+    batch.box('lamp', origin, { w: 0.2, h: 0.14, d: 0.07, x: -0.12, y: level(s) + 2.7 }, lamp)
+  }
+  for (let s = tunnel.from + 45; s < tunnel.to - 20; s += 100) {
+    const origin = frameAt(s, TUNNEL.half - 0.06)
+    batch.box('metal', origin, { w: 1, h: 1.1, d: 0.12, y: level(s) + 2.2 }, sosOrange)
+    batch.box('hollow', origin, { w: 0.6, h: 0.5, d: 0.13, y: level(s) + 2.3 }, hollow)
   }
   const lampMaterial = new THREE.MeshBasicMaterial({ vertexColors: true })
   resources.push(lampMaterial)
-  batch.build(group, { lamp: { material: lampMaterial, cast: false, receive: false } }, resources)
+  batch.build(group, {
+    lamp: { material: lampMaterial, cast: false, receive: false },
+    metal: { material: material({ vertexColors: true, roughness: 0.55, metalness: 0.35 }), cast: true },
+    hollow: { material: material({ vertexColors: true, roughness: 1, side: THREE.DoubleSide }), cast: false },
+  }, resources)
 
   // Façades : un mur plein percé d'une ouverture rectangulaire (photo de l'entrée côté Portier), posé en travers de la route à chaque bout.
   const { half, height, depth } = TUNNEL.portal
