@@ -2,6 +2,8 @@
 // ne doivent rien changer à Monaco. Valeurs relevées sur le commit af96d6c, avant le découpage : un écart ici veut
 // dire que le décor de Monaco a bougé. Si un changement de Monaco est voulu (validé par Dylan), on relève les
 // nouvelles valeurs et on le note dans docs/DECISIONS.md.
+// 2026-12-15 (retours 1.4 et 1.5 de Dylan) : garages plus étroits avec un espace derrière la barrière, et un écran sur le
+// toit des stands (`screen: true`). Immeubles, repères, pubs, tribunes et voitures du Casino : inchangés.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -51,7 +53,7 @@ test('Monaco : immeubles, pubs, tribunes et stands inchangés (empreinte des emp
 })
 
 const FROZEN = {
-  counts: { city: 377, landmarks: 9, ads: 7, stands: 4, boards: 6, trees: 0, banners: 3, bridge: true, screen: false },
+  counts: { city: 377, landmarks: 9, ads: 7, stands: 4, boards: 6, trees: 0, banners: 3, bridge: true, screen: true },
   landmarks: [
     ['jardin-casino', 'roundgarden', 'right', 29645, -6725, 7932, 4000, 3000, 0],
     ['casino', 'casino', 'right', 33136, -3288, 7932, 9600, 5000, 6],
@@ -67,5 +69,5 @@ const FROZEN = {
   city: '701181f86b579346',
   ads: '268e2d8313d9b5e1',
   stands: '0f6cf8908d69c8dc',
-  pit: 'b2cda5666822133c',
+  pit: 'bb8797bd393205a1', // 2026-12-15 : garages de 6,7 m de profondeur, face arrière à 3,5 m (retour 1.5 ; avant : b2cda5666822133c)
 }

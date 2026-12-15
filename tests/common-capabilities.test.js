@@ -5,8 +5,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { AMBIANCES, NIGHT, ambianceFor, pickAmbiance } from '../lib/ambiance.js'
 import { CIRCUITS, circuitBySlug } from '../lib/circuits/index.js'
-import { circuitOptions } from '../lib/circuit-setting.js'
-import { FLOODLIGHT, floodlights, isNight } from '../lib/night.js'
+import { circuitOptions, settingOf } from '../lib/circuit-setting.js'
+import { FLOODLIGHT, POOL, floodlights, isNight, trackLight } from '../lib/night.js'
+import { SKYLINE, skylineBlocks } from '../lib/skyline.js'
 import { groveTrees } from '../lib/scenery-layout.js'
 import { getScenery, hitsScenery, makeNearest } from '../lib/circuit-scenery.js'
 import { getTerrain } from '../lib/terrain.js'
@@ -166,5 +167,66 @@ test('repères : `clear` sur un repère posé par `side` + `s`, `over.s` au-dess
     })
   } finally {
     base.landmarks = saved
+  }
+})
+
+test('nuit : l’éclairage de piste n’existe qu’en essai, entre un plancher et 1, plus fort sous un mât qu’entre deux', () => {
+  assert.equal(trackLight(loadCircuit('singapour')), null)
+  assert.equal(trackLight(loadCircuit('monaco')), null)
+  withDecor('singapour', () => {
+    const track = loadCircuit('singapour')
+    const light = trackLight(track)
+    const masts = floodlights(track)
+    const mast = masts.find((one) => one.side === 'right')
+    // Au pied d'un mât (côté du mât) contre le milieu de deux mâts voisins du même côté (les mâts de l'autre côté sont décalés).
+    const under = light(mast.index, mast.lateral)
+    const between = light(mast.index + Math.round(FLOODLIGHT.every / track.spacing / 4), mast.lateral)
+    assert.ok(under >= between, `sous le mât ${under}, entre deux ${between}`)
+    let lowest = Infinity
+    let highest = -Infinity
+    for (let index = 0; index < track.points.length; index += 7) {
+      for (const lateral of [-track.width / 2, 0, track.width / 2]) {
+        const value = light(index, lateral)
+        lowest = Math.min(lowest, value)
+        highest = Math.max(highest, value)
+      }
+    }
+    assert.ok(lowest >= POOL.floor - 1e-9 && highest <= 1 + 1e-9, `${lowest} à ${highest}`)
+    assert.ok(highest - lowest > 0.15, `la piste est éclairée d'un seul ton (${lowest} à ${highest})`)
+  })
+})
+
+test('murs de bord de piste : béton, grillage, rouge et blanc dans les villes de nuit et de tours, jamais à Monaco', () => {
+  for (const slug of ['singapour', 'las-vegas', 'bakou', 'djeddah']) assert.equal(circuitBySlug(slug).walls?.style, 'beton-rouge-blanc', slug)
+  assert.equal(circuitBySlug('monaco').walls, undefined)
+})
+
+test('cadre semi-ville : Interlagos, Mexico et Miami, sans immeuble près de la piste, la ville au loin et basse', () => {
+  for (const slug of ['interlagos', 'mexico', 'miami']) {
+    assert.equal(circuitBySlug(slug).setting, 'semiville', slug)
+    assert.deepEqual(skylineBlocks(loadCircuit(slug)), [], `${slug} : rien hors essai`)
+    withDecor(slug, () => {
+      const track = loadCircuit(slug)
+      assert.equal(settingOf(track), 'semiville')
+      const scenery = getScenery(track)
+      assert.equal(scenery.city.filter((building) => !building.landmark).length, 0, `${slug} : immeuble générique près de la piste`)
+      const blocks = skylineBlocks(track)
+      assert.ok(blocks.length > 100, `${slug} : ${blocks.length} pâtés lointains`)
+      const nearest = makeNearest(track)
+      for (const block of blocks) {
+        assert.ok(nearest(block.x, block.z, SKYLINE.from) >= SKYLINE.from - 0.01, `${slug} : pâté près de la piste`)
+        assert.ok(block.h <= 22 * SKYLINE.floorHeight + 1e-9)
+      }
+      assert.deepEqual(skylineBlocks(track), blocks, `${slug} : le tirage est le même à chaque appel`)
+    })
+  }
+  assert.deepEqual(skylineBlocks(loadCircuit('monaco')), [], 'Monaco : aucune ville lointaine')
+  withDecor('singapour', () => assert.deepEqual(skylineBlocks(loadCircuit('singapour')), []))
+})
+
+test('la Sphere est propre à Las Vegas : aucun autre circuit n’en déclare', () => {
+  for (const circuit of CIRCUITS) {
+    const spheres = circuit.landmarks.filter((landmark) => landmark.kind === 'sphere' || landmark.ball)
+    assert.equal(spheres.length > 0, circuit.slug === 'las-vegas', circuit.slug)
   }
 })

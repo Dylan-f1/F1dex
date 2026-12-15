@@ -8,6 +8,7 @@ import { PIT_LANE, getPitLane, laneInner, laneOuter, relOf } from '@/lib/pit-lan
 import { PIT_RULES } from '@/lib/pit-stop'
 import { heightAt } from '@/lib/relief'
 import { createBatch } from './drive-batch'
+import { buildPitBack } from './drive-pit-back'
 import { WHEEL, createCrew } from './drive-crew'
 import { asphaltTexture, concreteTexture, pitSignTexture } from './drive-textures'
 
@@ -159,6 +160,9 @@ export function buildPit(THREE, road, resources) {
     [axis + thickness(rel), top, stone],
     [axis + thickness(rel), foot, stone],
   ])
+
+  // Monaco : côté piste des garages (barrière, grillage, dos du bâtiment : components/drive-pit-back.js).
+  if (garagesBetween) buildPitBack(THREE, road, lane, group, resources)
 
   // ---------------------------------------------------------------- Pièces posées : lignes en travers, panneaux, box
   const batch = createBatch(THREE)

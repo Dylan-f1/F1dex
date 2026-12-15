@@ -6,7 +6,7 @@
 import { seededRandom } from '@/lib/noise'
 import { floodlights, isNight } from '@/lib/night'
 
-const LIT_SHARE = { facade: 0.38, tower: 0.46 } // part des fenêtres allumées (jugement de Claude)
+const LIT_SHARE = { facade: 0.38, tower: 0.46, pierre: 0.4, 'pierre-rez': 0.5 } // part des fenêtres allumées (jugement de Claude)
 const CELLS = 4 // cases par côté de l'image des fenêtres : le motif se répète tous les 4 travées, pas à chaque travée
 const TILE = 256 // px d'une travée, comme les dessins de façade (components/drive-textures.js)
 const WARM = ['#ffd59a', '#ffe7c2', '#fff4e0', '#cfe0ff'] // lampes chaudes, quelques bureaux froids
@@ -16,6 +16,8 @@ const PANES = {
   facade: [[88, 46, 80, 144]],
   tower: [[4, 0, 120, 204], [130, 0, 120, 204]],
   shop: [[60, 120, 136, 136]],
+  pierre: [[94, 56, 68, 150]], // stoneFacade() : haute fenêtre étroite
+  'pierre-rez': [[62, 62, 132, 194]], // stoneShop() : haute vitrine
 }
 
 // Image des fenêtres allumées (`emissiveMap`) : CELLS × CELLS travées, chacune avec ses fenêtres allumées ou non.
@@ -44,7 +46,7 @@ function glowTexture(THREE, kind, share) {
   return texture
 }
 
-// Allume les fenêtres d'une matière de façade (`kind` : facade, tower ou shop). Ne fait rien hors nuit.
+// Allume les fenêtres d'une matière de façade (`kind` : facade, tower, shop, pierre ou pierre-rez). Ne fait rien hors nuit.
 export function lightWindows(THREE, road, material, kind, resources) {
   if (!isNight(road) || !material) return
   const texture = glowTexture(THREE, kind, LIT_SHARE[kind] ?? 0.5)
@@ -53,6 +55,40 @@ export function lightWindows(THREE, road, material, kind, resources) {
   material.emissiveMap = texture
   material.emissiveIntensity = 0.9
   material.needsUpdate = true
+}
+
+// Halo de chaque tête de mât (2026-12-15) : un disque de lumière doux, ajouté à l'image (une lampe de nuit éblouit au lieu
+// de rester une boîte blanche). Un seul nuage de points pour tout le circuit, fondu dans la brume ; taille en mètres,
+// jugement de Claude, à comparer aux onboards de nuit.
+const HALO = { size: 9, colour: '#ffe2b0', opacity: 0.85 }
+
+function haloOf(THREE, masts, groundY, resources) {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 64
+  const context = canvas.getContext('2d')
+  const glow = context.createRadialGradient(32, 32, 0, 32, 32, 32)
+  glow.addColorStop(0, 'rgba(255,255,255,1)')
+  glow.addColorStop(0.18, 'rgba(255,255,255,0.75)')
+  glow.addColorStop(0.5, 'rgba(255,255,255,0.18)')
+  glow.addColorStop(1, 'rgba(255,255,255,0)')
+  context.fillStyle = glow
+  context.fillRect(0, 0, 64, 64)
+  const map = new THREE.CanvasTexture(canvas)
+  map.colorSpace = THREE.SRGBColorSpace
+  const positions = new Float32Array(masts.length * 3)
+  masts.forEach((mast, at) => {
+    const inward = mast.heading + (mast.side === 'right' ? Math.PI / 2 : -Math.PI / 2)
+    positions[at * 3] = mast.x + Math.cos(inward) * mast.arm
+    positions[at * 3 + 1] = groundY(mast.x, mast.z) + mast.height - 0.4
+    positions[at * 3 + 2] = mast.z - Math.sin(inward) * mast.arm
+  })
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  const material = new THREE.PointsMaterial({ map, size: HALO.size, sizeAttenuation: true, color: HALO.colour, transparent: true, opacity: HALO.opacity, blending: THREE.AdditiveBlending, depthWrite: false })
+  const points = new THREE.Points(geometry, material)
+  points.frustumCulled = false // un seul nuage pour tout le circuit : sa boîte englobante ne servirait à rien
+  resources.push(map, geometry, material, points)
+  return points
 }
 
 // Mâts : poteau, bras vers la piste, tête lumineuse. Trois lots instanciés pour tout le circuit.
@@ -93,5 +129,6 @@ export function buildNight(THREE, road, groundY, resources) {
     meshes[2].setMatrixAt(at, matrix.compose(place.set(mast.x + dx * mast.arm, base + mast.height - 0.2, mast.z + dz * mast.arm), turn, size.set(1, 1, 1)))
   })
   for (const mesh of meshes) mesh.computeBoundingSphere()
+  group.add(haloOf(THREE, masts, groundY, resources))
   return { group }
 }

@@ -7,10 +7,11 @@ import { buildCircuitTrack, createDriveState, pointAt, stepDrive } from '../lib/
 import { getScenery } from '../lib/circuit-scenery.js'
 import { closestOnTrack, signedOffset } from '../lib/drive-track.js'
 import { playerGarage } from '../lib/pit-garage.js'
-import { MONACO_PIT, getPitLane, laneInner, laneOuter, relOf } from '../lib/pit-lane.js'
+import { MONACO_PIT, MONACO_PIT_A, getPitLane, laneInner, laneOuter, onPitSurface, pitContact, pitTrial, relOf, withPitVariant } from '../lib/pit-lane.js'
 import { RELIEF } from '../lib/relief-data.js'
 import { buildTrack } from '../lib/track.js'
 import { makePitPilot } from './pit-pilot.js'
+import { loadCircuit } from './helpers/circuit.js'
 
 const circuits = JSON.parse(readFileSync(new URL('./fixtures/circuits.json', import.meta.url), 'utf8'))
 const monaco = buildCircuitTrack(buildTrack(circuits.monaco).points, { key: '22', relief: RELIEF['22'] })
@@ -108,4 +109,97 @@ test('Monaco : de face, le bout du premier bloc de garages est solide (pas de gl
     assert.ok(!crossed, `p=${p} : la voiture a traversé le bout des garages`)
     assert.equal(state.recoveries, 1, `p=${p} : pas de choc`)
   }
+})
+
+// --- Variante A (?stands=A) : la voie a sa polyligne (lib/pit-lane.js, MONACO_PIT_A). Défaut inchangé.
+const freshMonaco = () => buildCircuitTrack(buildTrack(circuits.monaco).points, { key: '22', relief: RELIEF['22'] })
+
+test('?stands=A : lu dans l’adresse, A seulement, rien d’autre ne change le réglage', () => {
+  assert.equal(pitTrial('?stands=A'), 'A')
+  assert.equal(pitTrial('?stands=a&decor=bakou'), 'A')
+  assert.equal(pitTrial('?stands=B'), 'current')
+  assert.equal(pitTrial(''), 'current')
+})
+
+test('variante A : entrée avant le virage 19 (après le 18), sortie avant le virage 1, mêmes garages et même emplacement que l’actuelle', () => {
+  const road = freshMonaco()
+  const current = getPitLane(monaco)
+  const lane = withPitVariant('A', () => getPitLane(road))
+  assert.ok(lane, 'pas de voie')
+  assert.equal(lane.variant, 'A')
+  const T18 = 2846 - monaco.length
+  assert.ok(lane.entry > T18 && lane.entry < T19 && lane.exit > lane.wallEnd + 100 && lane.exit < T1, `${lane.entry} → ${lane.exit}`)
+  for (const key of ['wallStart', 'wallEnd', 'box', 'side', 'sign']) assert.equal(lane[key], current[key], key)
+  // Dans le virage 19, la voie reste contre le bord de piste (8,5 m de large) ; elle s'écarte après lui.
+  withPitVariant('A', () => {
+    assert.ok(Math.abs(laneOuter(road, lane, T19) - road.width / 2 - 8.5) < 0.05 && Math.abs(laneInner(road, lane, T19) - road.width / 2) < 0.01)
+    assert.ok(laneOuter(road, lane, lane.entry + 111) - road.width / 2 > 18.6)
+    // Sortie : une bande de 5,2 m le long du bord de piste, avant le virage 1.
+    const strip = laneOuter(road, lane, 150) - road.width / 2
+    assert.ok(Math.abs(strip - 5.2) < 0.05, `bande de sortie ${strip}`)
+    assert.ok(Math.abs(laneInner(road, lane, 150) - road.width / 2) < 0.01)
+  })
+})
+
+test('variante A : un passage piloté de l’entrée à la sortie s’arrête au box, sans heurt ni recul', () => {
+  const road = freshMonaco()
+  withPitVariant('A', () => {
+    const lane = getPitLane(road)
+    const pilot = makePitPilot(road)
+    const spot = pointAt(road, lane.entry - 90)
+    let state = {
+      ...createDriveState(road, { lights: false }),
+      x: spot.x,
+      z: spot.z,
+      heading: spot.heading,
+      s: (((lane.entry - 90) % road.length) + road.length) % road.length,
+      u: 25,
+      gear: 4,
+    }
+    let previous = relOf(road, state.s)
+    let stopped = false
+    for (let step = 0; step < 7000; step += 1) {
+      state = stepDrive(road, state, pilot(state), 1 / 120)
+      const rel = relOf(road, state.s)
+      assert.ok(rel - previous > -0.5, `recul de l'abscisse à rel=${rel.toFixed(1)}`)
+      previous = rel
+      if (state.pit.service > 0) stopped = true
+      if (rel > lane.exit + 20) break
+    }
+    assert.ok(stopped, 'pas d’arrêt au box')
+    assert.ok(previous > lane.exit, `voiture restée à rel=${previous.toFixed(0)}`)
+    assert.equal(state.crashes, 0)
+    assert.equal(state.recoveries, 0)
+  })
+})
+
+test('barrière des garages : la voiture glisse contre la face de la barrière (1,2 m), l’espace libre derrière est plein', () => {
+  const lane = getPitLane(monaco)
+  const edge = monaco.width / 2
+  const rel = (lane.wallStart + lane.wallEnd) / 2
+  const face = lane.dims.barrier
+  // `from`, `p` : écart à l'axe du centre de la voiture (demi-largeur 1 m). Du côté de la piste : ramenée de sorte que son
+  // flanc touche la face de la barrière.
+  const back = pitContact(monaco, lane, rel, edge + 0.1, edge + 1)
+  assert.ok(back !== null && Math.abs(back - (edge + face - 1)) < 0.01, `ramenée à ${back}`)
+  // La voiture ne peut pas entrer dans l'espace libre (de 1,2 à 3,5 m) ni dans les garages : elle est toujours ramenée.
+  for (const p of [face + 1, face + 2.2, lane.dims.slab + 1]) assert.ok(pitContact(monaco, lane, rel, edge + 0.1, edge + p) !== null, `p=${p}`)
+})
+
+test('?stands=A ne touche que Monaco : la voie des autres circuits est la même', () => {
+  for (const slug of ['suzuka', 'interlagos', 'singapour']) {
+    const normal = getPitLane(loadCircuit(slug))
+    const withA = withPitVariant('A', () => getPitLane(loadCircuit(slug)))
+    assert.deepEqual(withA, normal, slug)
+  }
+})
+
+test('variante A : la bande de sortie se referme avant le virage 1 (rien à couper à l’intérieur du virage)', () => {
+  const road = freshMonaco()
+  withPitVariant('A', () => {
+    const lane = getPitLane(road)
+    for (let rel = lane.exit; rel <= T1 + 20; rel += 2.5) {
+      assert.equal(onPitSurface(road, (((rel % road.length) + road.length) % road.length), road.width / 2 + 3), false, `rel=${rel}`)
+    }
+  })
 })

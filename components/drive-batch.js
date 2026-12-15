@@ -62,8 +62,9 @@ export function createBatch(THREE) {
   }
 
   return {
-    // Boîte de dimensions w (x), h (y), d (z). Avec `tile`, la texture se répète tous les `tile` mètres.
-    box(material, origin, part, colour = white, tile = 0) {
+    // Boîte de dimensions w (x), h (y), d (z). Avec `tile`, la texture se répète tous les `tile` mètres ; `shift` ([u, v],
+    // en répétitions) décale le motif, pour que deux immeubles ne montrent pas la même partie d'une image de façade.
+    box(material, origin, part, colour = white, tile = 0, shift = null) {
       compose(origin, part)
       const bucket = bucketFor(material, origin.x, origin.z)
       append(bucket, unit, colour, [part.w, part.h, part.d], (vertex, uv, normal, out) => {
@@ -73,7 +74,7 @@ export function createBatch(THREE) {
         }
         const across = Math.abs(normal.getX(vertex)) > 0.5 ? part.d : part.w
         const up = Math.abs(normal.getY(vertex)) > 0.5 ? part.d : part.h
-        out.push((uv.getX(vertex) * across) / tile, (uv.getY(vertex) * up) / tile)
+        out.push((uv.getX(vertex) * across) / tile + (shift?.[0] ?? 0), (uv.getY(vertex) * up) / tile + (shift?.[1] ?? 0))
       })
     },
     // Barre entre deux points (y, z) du repère local, à l'abscisse `x` : poutres et diagonales.

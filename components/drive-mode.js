@@ -17,7 +17,7 @@ import { monacoRidges } from '@/lib/monaco-v2-relief'
 import { buildMonacoV2 } from './drive-monaco-v2'
 import { getCity, getScenery } from '@/lib/circuit-scenery'
 import { teamKit } from '@/lib/pit-garage'
-import { getPitLane, relOf } from '@/lib/pit-lane'
+import { getPitLane, pitTrial, relOf } from '@/lib/pit-lane'
 import { PIT_RULES } from '@/lib/pit-stop'
 import { DEFAULT_COMPOUND, TYRE_MENU, compoundOr, tyreChoiceOpen, tyreKey } from '@/lib/tyres'
 import { ENGINE_SOUND, downshiftBlip, engineSound, pickSound, shiftOf, soundRevs } from '@/lib/engine-sound'
@@ -38,6 +38,7 @@ import { buildHarbour } from './drive-harbour'
 import { buildRoad } from './drive-road'
 import { buildScenery } from './drive-scenery'
 import { buildSky, warmSky } from './drive-sky'
+import { buildSkyline } from './drive-skyline'
 import { buildSurroundings, surroundingsGround } from './drive-surroundings'
 import { buildTunnel } from './drive-tunnel'
 import { contactTexture, textureWarmUps } from './drive-textures'
@@ -134,6 +135,8 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
   decorTrial(window.location.search)
   // Monaco v2 en essai (?monaco=v2, ou ?monaco=grillage,tours:b…, lib/monaco-v2.js) : sans le paramètre, rien ne change.
   monacoTrial(window.location.search)
+  // Voie des stands de Monaco, variante A (?stands=A, lib/pit-lane.js) : sans le paramètre, rien ne change.
+  pitTrial(window.location.search)
   // Ambiance choisie par l'adresse (?ciel=jour, soir ou couvert), sinon par le circuit affiché (`night`, `sky` de
   // lib/circuits/<slug>.js, en LIVE ou en essai), sinon celle par défaut : voir lib/ambiance.js. Revue à chaque circuit.
   const ambianceOf = (target) => ambianceFor(circuitOptions(target), window.location.search)
@@ -168,12 +171,13 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
     for (const part of [buildings, pits]) part.setColours?.(colours)
     const trees = buildTrees(THREE, road, groundY, ambiance.fog.far, resources)
     const sky = buildSky(THREE, ambiance, heading, resources, monacoRidges(road))
+    const skyline = buildSkyline(THREE, road, resources) // ville lointaine des circuits « semi-ville », sinon vide
     const monacoV2 = buildMonacoV2(THREE, road, resources)
     const night = buildNight(THREE, road, groundY, resources) // mâts de projecteurs, seulement de nuit
     const waters = buildWaters(THREE, road, resources) // plans d'eau hors Monaco (`water` du circuit)
     const guide = buildGuide(THREE, road, resources)
     guide.mesh.visible = showLine
-    group.add(sky.group, surfaces.group, guide.mesh, buildings.group, city.group, landmarks.group, harbour.group, tunnel.group, outskirts.group, pits.group, trees.group, monacoV2.group, night.group, waters.group)
+    group.add(sky.group, skyline.group, surfaces.group, guide.mesh, buildings.group, city.group, landmarks.group, harbour.group, tunnel.group, outskirts.group, pits.group, trees.group, monacoV2.group, night.group, waters.group)
     group.visible = active
     scene.add(group)
     return {

@@ -10,7 +10,7 @@ import { getTerrain } from '@/lib/terrain'
 import { buildersOf } from './circuits'
 import { createBatch } from './drive-batch'
 import { lightWindows } from './drive-night'
-import { facadeTexture, shopTexture } from './drive-textures'
+import { facadeTexture, shopTexture, stoneFacadeTexture, stoneShopTexture } from './drive-textures'
 
 const REACH = 900 // m : au-delà (moins le rayon de la case), les repères ne sont plus dessinés
 const FOUNDATION = 0.6 // m sous le point le plus bas de l'emprise
@@ -78,6 +78,9 @@ export function buildLandmarks(THREE, road, resources, fogFar = Infinity) {
   // affiché tant que le fichier n'est pas là, ou s'il ne charge pas. `site` : où poser le modèle (rempli par le dessin).
   // `flat` : nom du matériau du modèle qui ne projette pas d'ombre (l'eau). Un circuit en déclare dans son fichier.
   const models = []
+  // Éléments animés (écran LED de la Sphere…) : `animate(fn)` enregistre `fn(camera)`, appelée à chaque image.
+  const tickers = []
+  const animate = (fn) => tickers.push(fn)
   const swappable = (url, flat) => {
     const model = { url, flat, batch: createBatch(THREE), site: null, fallback: [], scene: null }
     models.push(model)
@@ -85,7 +88,9 @@ export function buildLandmarks(THREE, road, resources, fogFar = Infinity) {
   }
   const facade = facadeTexture(THREE)
   const shop = shopTexture(THREE)
-  resources.push(facade, shop)
+  const stoneFront = stoneFacadeTexture(THREE)
+  const stoneBase = stoneShopTexture(THREE)
+  resources.push(facade, shop, stoneFront, stoneBase)
   const material = (settings) => {
     const made = new THREE.MeshStandardMaterial({ vertexColors: true, ...settings })
     resources.push(made)
@@ -94,6 +99,9 @@ export function buildLandmarks(THREE, road, resources, fogFar = Infinity) {
   const materials = {
     facade: { material: material({ map: facade, roughness: 0.92 }), cast: true },
     shop: { material: material({ map: shop, roughness: 0.92 }), cast: true },
+    // Façade « pierre et hautes fenêtres » (2026-12-15), la même que celle des immeubles `style: 'pierre'` : étages et rez.
+    pierre: { material: material({ map: stoneFront, roughness: 0.92 }), cast: true },
+    pierreRez: { material: material({ map: stoneBase, roughness: 0.92 }), cast: true },
     paint: { material: material({ roughness: 0.85 }), cast: true },
     roof: { material: material({ roughness: 0.6, metalness: 0.15, side: THREE.DoubleSide }), cast: true },
     cloth: { material: material({ roughness: 0.95, side: THREE.DoubleSide }), cast: true },
@@ -107,6 +115,8 @@ export function buildLandmarks(THREE, road, resources, fogFar = Infinity) {
   // De nuit : fenêtres allumées sur les façades partagées (les matières propres à un circuit restent éteintes).
   lightWindows(THREE, road, materials.facade.material, 'facade', resources)
   lightWindows(THREE, road, materials.shop.material, 'shop', resources)
+  lightWindows(THREE, road, materials.pierre.material, 'pierre', resources)
+  lightWindows(THREE, road, materials.pierreRez.material, 'pierre-rez', resources)
   const colour = new THREE.Color()
   const tone = (hex, jitter = 0) => colour.set(hex).multiplyScalar(1 + (random() - 0.5) * jitter).clone()
 
@@ -124,12 +134,13 @@ export function buildLandmarks(THREE, road, resources, fogFar = Infinity) {
     return { low, high }
   }
 
-  // Corps d'un grand bâtiment : rez-de-chaussée voûté, étages à fenêtres, corniche. Renvoie l'altitude du haut.
-  function body(origin, { length, depth, floors, base, high, wall, offsetX = 0, offsetZ = 0, ground = 5.4, into = batch }) {
+  // Corps d'un grand bâtiment : rez-de-chaussée voûté, étages à fenêtres, corniche. Renvoie l'altitude du haut. `stone` :
+  // façade « pierre et hautes fenêtres » (matières `pierre` et `pierreRez`) au lieu de celle des fenêtres à volets.
+  function body(origin, { length, depth, floors, base, high, wall, offsetX = 0, offsetZ = 0, ground = 5.4, into = batch, stone = false }) {
     const groundFloor = high + ground
-    into.box('shop', origin, { w: length, h: groundFloor - base, d: depth, x: offsetX, z: offsetZ, y: (base + groundFloor) / 2 }, wall, BAY)
+    into.box(stone ? 'pierreRez' : 'shop', origin, { w: length, h: groundFloor - base, d: depth, x: offsetX, z: offsetZ, y: (base + groundFloor) / 2 }, wall, BAY)
     const upper = (floors - 1) * BAY
-    if (upper > 0) into.box('facade', origin, { w: length, h: upper, d: depth, x: offsetX, z: offsetZ, y: groundFloor + upper / 2 }, wall, BAY)
+    if (upper > 0) into.box(stone ? 'pierre' : 'facade', origin, { w: length, h: upper, d: depth, x: offsetX, z: offsetZ, y: groundFloor + upper / 2 }, wall, BAY)
     const top = groundFloor + upper
     into.box('paint', origin, { w: length + 0.8, h: 0.6, d: depth + 0.8, x: offsetX, z: offsetZ, y: top + 0.3 }, tone(STONE))
     return top + 0.6
@@ -137,7 +148,7 @@ export function buildLandmarks(THREE, road, resources, fogFar = Infinity) {
 
   // Dessins du circuit affiché (components/circuits/<slug>.js) : un par `kind` de repère. Un circuit qui veut une matière
   // de plus l'ajoute à `materials` (avec `material(réglages)`) avant de dessiner, sous un nom à lui.
-  const kit = { THREE, road, resources, batch, tone, footing, body, random, groundY, swappable, material, materials, shapes: { pyramid, dome, gable }, BAY, FOUNDATION }
+  const kit = { THREE, road, resources, batch, tone, footing, body, random, groundY, swappable, animate, material, materials, shapes: { pyramid, dome, gable }, BAY, FOUNDATION }
   const builders = buildersOf(road.key)(kit)
   for (const landmark of landmarks) {
     current = silhouettes.has(landmark.id) ? far : near
@@ -195,6 +206,7 @@ export function buildLandmarks(THREE, road, resources, fogFar = Infinity) {
       for (const { mesh, sphere } of spheres) mesh.visible = camera.position.distanceTo(sphere.center) - sphere.radius < REACH
       for (const { mesh, sphere } of distant) mesh.visible = camera.position.distanceTo(sphere.center) < fogFar
       for (const { scene } of models) if (scene) scene.visible = camera.position.distanceTo(scene.position) < REACH
+      for (const tick of tickers) tick(camera)
     },
   }
 }

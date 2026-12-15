@@ -5,6 +5,7 @@
 // (façade côté -z, vers la piste) ; rien ne dépasse de l'emprise au sol.
 
 import circuit from '@/lib/circuits/las-vegas'
+import { createLedScreen } from '../drive-led-screen'
 import { towerTexture } from '../drive-textures'
 
 const STOREY = 3.2 // m : hauteur d'un étage de la texture de mur-rideau (comme les immeubles de la ville)
@@ -14,7 +15,7 @@ const WING = 24 // m : épaisseur d'une aile de tour d'hôtel (jugement de Claud
 const TINTS = { gold: '#c9a35a', bronze: '#8a6a45' }
 
 export default function builders(kit) {
-  const { THREE, resources, batch, tone, footing, random, material, materials, BAY, FOUNDATION } = kit
+  const { THREE, resources, batch, tone, footing, random, animate, material, materials, BAY, FOUNDATION } = kit
   const specs = new Map(circuit.landmarks.map((spec) => [spec.id, spec]))
   // Mur-rideau vitré : la même texture que les tours génériques de la ville (components/drive-textures.js).
   const glass = towerTexture(THREE)
@@ -37,9 +38,13 @@ export default function builders(kit) {
     return geometry
   }
 
-  // Sphere de Las Vegas (Wikipédia : 157 m de large, 112 m de haut) : la boule posée sur un socle, écran éteint, gris
-  // sombre (aucune image affichée), au milieu de sa place (l'emprise). Socle et teinte : jugement de Claude (inchangés
-  // depuis le 2026-12-06).
+  // Sphere de Las Vegas (Wikipédia : 157 m de large, 112 m de haut) : la boule posée sur un socle, au milieu de sa place
+  // (l'emprise). Écran LED animé sur toute la surface (retour de Dylan 6.2 du 2026-12-15, « elle doit afficher des
+  // trucs » ; exception voulue à la règle « pas d'écran allumé » de docs/CIRCUITS.md) : scènes abstraites, planète, lune,
+  // feux d'artifice, sans logo ni texte (components/drive-led-screen.js). La matière est lumineuse la nuit et se voit le
+  // jour. Socle : jugement de Claude (inchangé depuis le 2026-12-06).
+  // La Sphere est propre à Las Vegas : `sphere` n'existe que dans ce fichier, et les dessins d'un circuit ne servent qu'à
+  // lui (components/circuits/index.js).
   function sphere(landmark) {
     const { x, z, rotation } = landmark
     const { radius, height, z: offset } = specs.get(landmark.id).ball
@@ -48,9 +53,12 @@ export default function builders(kit) {
     const centre = { x: x + offset * sin, z: z + offset * cos }
     const { low, high } = footing({ ...centre, rotation, length: 60, depth: 60 })
     const origin = { ...centre, y: 0, rotation }
-    const ball = new THREE.SphereGeometry(radius, 48, 28)
+    const screen = createLedScreen(THREE, resources, { x: centre.x, y: high + height - radius, z: centre.z })
+    materials.lvScreen = { material: screen.material, cast: false }
+    animate(screen.update)
+    const ball = new THREE.SphereGeometry(radius, 64, 40)
     resources.push(ball)
-    batch.add('paint', ball, origin, { y: high + height - radius }, tone('#3d424a'))
+    batch.add('lvScreen', ball, origin, { y: high + height - radius })
     const plinth = new THREE.CylinderGeometry(radius * 0.62, radius * 0.66, high - low + FOUNDATION + 4, 40)
     resources.push(plinth)
     batch.add('paint', plinth, origin, { y: (low - FOUNDATION + high + 4) / 2 }, tone('#cfc9bd'))

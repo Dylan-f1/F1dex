@@ -178,20 +178,21 @@ export function buildScenery(THREE, road, resources) {
     const front = -pit.depth / 2
     const back = pit.depth / 2
     const ground = pit.height
+    const rear = pit.rear ?? 3.6 // partie pleine à l'arrière (Monaco : 2 m, lib/pit-lane.js)
     const upper = 3.2
     const roofY = ground + upper
     // Les deux garages de la voiture, face à son emplacement : ouverts et meublés à ses couleurs.
     const { chunks, bays: allBays, own } = playerGarage(road)
     const mine = (index) => index >= own.first && index < own.first + own.count
-    const room = { front, back: back - 3.6, ground: ground - 0.45 }
+    const room = { front, back: back - rear, ground: ground - 0.45 }
     chunks.forEach(({ size, level, slope, origin: frame }, chunk) => {
       const origin = { ...frame, y: level }
       // Sol des garages, juste sous le béton posé avec la voie (drive-pit.js) : il prend le relais là où la ligne
       // droite s'écarte du bâtiment. Puis l'arrière plein.
       const sill = road.relief ? 0.07 : 0.004 // m au-dessus du pied du tronçon
-      batch.box('concrete', origin, { w: size, h: 0.04, d: pit.depth - 3.6, y: sill - 0.02, z: front + (pit.depth - 3.6) / 2, tiltZ: slope }, stoneDark, 3)
-      batch.box('concrete', origin, { w: size, h: ground + footing, d: 3.6, y: (ground - footing) / 2, z: back - 1.8 }, stone, 3)
-      batch.box('concrete', origin, { w: size, h: 0.45, d: pit.depth - 3.6, y: ground - 0.22, z: front + (pit.depth - 3.6) / 2 }, white, 3)
+      batch.box('concrete', origin, { w: size, h: 0.04, d: pit.depth - rear, y: sill - 0.02, z: front + (pit.depth - rear) / 2, tiltZ: slope }, stoneDark, 3)
+      batch.box('concrete', origin, { w: size, h: ground + footing, d: rear, y: (ground - footing) / 2, z: back - rear / 2 }, stone, 3)
+      batch.box('concrete', origin, { w: size, h: 0.45, d: pit.depth - rear, y: ground - 0.22, z: front + (pit.depth - rear) / 2 }, white, 3)
       const start = allBays.findIndex((bay) => bay.chunk === chunk)
       const inChunk = allBays.filter((bay) => bay.chunk === chunk)
       const bays = inChunk.length
@@ -206,10 +207,10 @@ export function buildScenery(THREE, road, resources) {
         }
         // Une écurie par paire de garages ; à Monaco, par bloc de 3 (FIA 2024).
         const team = colour(TEAM_BANDS[Math.floor(number / (pit.blocks ? 3 : 2)) % TEAM_BANDS.length])
-        batch.box('shade', origin, { w: width, h: ground - 0.45, d: 0.1, x, y: (ground - 0.45) / 2, z: back - 3.66 }, colour('#2b3038'))
+        batch.box('shade', origin, { w: width, h: ground - 0.45, d: 0.1, x, y: (ground - 0.45) / 2, z: back - rear - 0.06 }, colour('#2b3038'))
         // Établi et caisses au fond du garage.
-        batch.box('paint', origin, { w: width * 0.5, h: 0.9, d: 0.7, x: x - width * 0.12, y: 0.5, z: back - 4.1 }, team)
-        batch.box('metal', origin, { w: 0.9, h: 1.5, d: 0.6, x: x + width * 0.28, y: 0.8, z: back - 4.2 }, dark)
+        batch.box('paint', origin, { w: width * 0.5, h: 0.9, d: 0.7, x: x - width * 0.12, y: 0.5, z: back - rear - 0.5 }, team)
+        batch.box('metal', origin, { w: 0.9, h: 1.5, d: 0.6, x: x + width * 0.28, y: 0.8, z: back - rear - 0.6 }, dark)
         // Rideau relevé, plus ou moins.
         const drop = number % 3 === 2 ? 1.9 : 0.55
         batch.box('metal', origin, { w: width - 0.5, h: drop, d: 0.1, x, y: ground - 0.45 - drop / 2, z: front + 0.35 }, steel)
@@ -221,7 +222,7 @@ export function buildScenery(THREE, road, resources) {
         batch.box('concrete', origin, { w: 0.4, h: ground + footing, d: 0.4, x, y: (ground - footing) / 2, z: front + 0.22 }, white, 3)
         // Pas de cloison entre les deux garages de la voiture : ils n'en font qu'un.
         if (mine(start + pillar - 1) && mine(start + pillar)) continue
-        batch.box('shade', origin, { w: 0.12, h: ground + 0.05, d: pit.depth - 5, x, y: (ground - 0.95) / 2, z: back - 3.6 - (pit.depth - 5) / 2 }, colour('#565d67'))
+        batch.box('shade', origin, { w: 0.12, h: ground + 0.05, d: pit.depth - rear - 1.4, x, y: (ground - 0.95) / 2, z: back - rear - (pit.depth - rear - 1.4) / 2 }, colour('#565d67'))
       }
       // Étage : balcon, baies vitrées en retrait, meneaux, toit débordant et garde-corps.
       batch.box('concrete', origin, { w: size, h: 0.18, d: 1.3, y: ground + 0.09, z: front + 0.65 }, white, 3)
@@ -370,15 +371,26 @@ export function buildScenery(THREE, road, resources) {
       batch.add(name, face, origin, { x: side * (width / 2 + 0.02), y: clearance + deck / 2, z: middle })
     }
   }
-  // C : écran fixe sur deux poteaux, tourné vers les voitures qui arrivent.
+  // C : écran fixe sur deux poteaux, tourné vers les voitures qui arrivent. À Monaco (`roof`), posé sur le toit du
+  // bâtiment des stands : les poteaux partent du toit, avec une embase et des jambes de force.
   if (scenery.adScreen) {
     const screen = scenery.adScreen
     const { width, height, base } = AD_FORMATS.screen
-    const ground = groundY(screen.x, screen.z)
-    const lift = Math.max(0, heightAt(road, screen.s) - ground) // au niveau de la piste
+    const onRoof = screen.roof
+    const ground = onRoof ? heightAt(road, screen.roof.rel) - 0.09 + screen.roof.rise : groundY(screen.x, screen.z)
+    const lift = onRoof ? 0 : Math.max(0, heightAt(road, screen.s) - ground) // au niveau de la piste
     const origin = { x: screen.x, y: ground, z: screen.z, rotation: screen.rotation }
-    const centre = lift + base + height / 2
-    for (const x of [-width / 3, width / 3]) batch.box('metal', origin, { w: 0.35, h: centre + footing, d: 0.35, x, y: (centre - footing) / 2, z: 0.3 }, steel)
+    const rise = onRoof ? screen.roof.base : base
+    const centre = lift + rise + height / 2
+    const sink = onRoof ? 0.3 : footing
+    for (const x of [-width / 3, width / 3]) batch.box('metal', origin, { w: 0.35, h: centre + sink, d: 0.35, x, y: (centre - sink) / 2, z: 0.3 }, steel)
+    if (onRoof) {
+      for (const x of [-width / 3, width / 3]) {
+        batch.box('metal', origin, { w: 0.9, h: 0.1, d: 0.9, x, y: 0.05, z: 0.3 }, steel)
+        batch.strut('metal', origin, x, [0.1, 0.3 + 1.4], [centre - height / 2, 0.3 + 0.18], 0.1, steel)
+      }
+      batch.box('metal', origin, { w: width * 0.7, h: 0.12, d: 0.12, y: rise * 0.55, z: 0.32 }, steel)
+    }
     batch.box('paint', origin, { w: width + 0.3, h: height + 0.3, d: 0.4, y: centre, z: 0.2 }, dark)
     const face = new THREE.PlaneGeometry(width, height).rotateY(Math.PI)
     resources.push(face)

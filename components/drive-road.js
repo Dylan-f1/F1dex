@@ -5,6 +5,7 @@
 import { KERB_WIDTH, WALL_HEIGHT, getFeatures } from '@/lib/circuit-features'
 import { circuitOptions, cityPalette } from '@/lib/circuit-setting'
 import { offsetPoint, pointAt } from '@/lib/drive-track'
+import { trackLight } from '@/lib/night'
 import { gradeAt, heightAt } from '@/lib/relief'
 import { FENCE_SETBACK, TYRE_STACK, barrierLayout, racingLine } from '@/lib/scenery-layout'
 import { getTerrain, pavedEdge, skirtFoot } from '@/lib/terrain'
@@ -12,7 +13,7 @@ import { v2 } from '@/lib/monaco-v2'
 import { getTunnel } from '@/lib/tunnel'
 import { byCell, createBatch } from './drive-batch'
 import { buildTerrainMesh } from './drive-terrain'
-import { asphaltTexture, checkerTexture, concreteTexture, fenceTexture, grassTexture, gravelTexture, masonryTexture, tyreStackTexture } from './drive-textures'
+import { asphaltTexture, barrierTexture, breakTiling, checkerTexture, concreteTexture, fenceTexture, grassTexture, gravelTexture, masonryTexture, pavementTexture, tyreStackTexture } from './drive-textures'
 
 const CHUNK = 96 // échantillons (environ 240 m) par morceau de bande : les morceaux hors champ ne sont pas dessinés
 const GROUND_MARGIN = 2600 // m de sol autour du circuit : la brume le recouvre avant son bord
@@ -25,7 +26,11 @@ const FENCE_HEIGHT = 3.2 // m
 // photos Commons (CC0) et onboard 2025, grillage à mailles losange sur poteaux inclinés vers la piste. Hauteur estimée
 // à 3–4 m au-dessus de la chaussée (comparée aux portes et aux étages, non mesurée). a : 3,8 m, poteaux penchés de
 // 0,7 m vers la piste ; b : 2,8 m, droit. Jugement de Claude, à trancher par Dylan.
-const STREET_FENCE = { a: { top: 3.8, lean: 0.7 }, b: { top: 2.8, lean: 0 } }
+// c : grillage du mur « béton, grillage, rouge et blanc » (`walls.style: 'beton-rouge-blanc'`, 2026-12-15) : 3,4 m au-dessus
+// de la chaussée, poteaux penchés de 0,4 m vers la piste (hauteur et pente : jugement de Claude, à comparer aux onboards
+// de Singapour, Las Vegas, Bakou et Djeddah).
+const STREET_FENCE = { a: { top: 3.8, lean: 0.7 }, b: { top: 2.8, lean: 0 }, c: { top: 3.4, lean: 0.4 } }
+const PAINTED_WALL = { height: 1.25, red: '#d02a1f', white: '#f0ede6', length: 5 } // m ; couleurs de la peinture (jugement)
 // Monaco v2, glissière d'acier (écart 2 ; choix de Dylan du 2026-12-01 : rouge et blanc, gardé par défaut, ici en essai
 // seulement) : a, acier galvanisé nu (photos Commons) ; b, acier gainé de bâches unies sans texte, une couleur par
 // tronçon de 120 m (onboard : bleu, noir, vert, blanc, violet, rouge). Teintes et longueurs : jugement de Claude.
@@ -146,7 +151,7 @@ export function buildRoad(THREE, road, resources, around = null) {
     road.relief,
     road.bounds,
     GROUND_MARGIN,
-    material({ map: texture(street ? concreteTexture : grassTexture), vertexColors: true, roughness: 1 }),
+    breakTiling(material({ map: texture(street ? pavementTexture : grassTexture), vertexColors: true, roughness: 1 })),
     resources,
     street ? cityPalette(road).ground : undefined,
     around,
@@ -156,6 +161,7 @@ export function buildRoad(THREE, road, resources, around = null) {
 
   // Asphalte et trace de gomme.
   const shade = rubberShade(road)
+  const lit = trackLight(road) // de nuit : bassins de lumière sous les mâts, piste plus sombre entre deux (lib/night.js)
   const tint = new THREE.Color()
   band(THREE, group, resources, {
     count,
@@ -164,7 +170,7 @@ export function buildRoad(THREE, road, resources, around = null) {
     vertex(index, column) {
       const offset = -half + (road.width * column) / (ASPHALT_COLUMNS - 1)
       const spot = offsetPoint(road, wrap(index), offset)
-      const value = shade(wrap(index), offset)
+      const value = shade(wrap(index), offset) * (lit ? lit(wrap(index), offset) : 1)
       return {
         x: spot.x,
         y: level(index) + 0.02,
@@ -179,6 +185,7 @@ export function buildRoad(THREE, road, resources, around = null) {
   // Bords de piste.
   const paint = surface({ roughness: 0.75 }, 4)
   const lineColour = colour('#dfe3e3')
+  const lineTint = new THREE.Color()
   for (const [from, to] of [[half - 1.1, half - 0.6], [-half + 0.6, -half + 1.1]]) {
     band(THREE, group, resources, {
       count,
@@ -186,12 +193,12 @@ export function buildRoad(THREE, road, resources, around = null) {
       material: paint,
       vertex(index, column) {
         const spot = offsetPoint(road, wrap(index), column ? to : from)
-        return { x: spot.x, y: level(index) + 0.04, z: spot.z, colour: lineColour }
+        return { x: spot.x, y: level(index) + 0.04, z: spot.z, colour: lit ? lineTint.copy(lineColour).multiplyScalar(lit(wrap(index), column ? to : from)) : lineColour }
       },
     })
   }
 
-  const gravelMaterial = surface({ map: texture(gravelTexture), roughness: 1 }, 1)
+  const gravelMaterial = breakTiling(surface({ map: texture(gravelTexture), roughness: 1 }, 1))
   const kerbMaterial = surface({ map: concrete, roughness: 0.7 }, 6)
   const deckMaterial = surface({ map: concrete, roughness: 0.9 }, 3)
   const beltMaterial = surface({ roughness: 0.65 }, 0)
@@ -200,19 +207,23 @@ export function buildRoad(THREE, road, resources, around = null) {
   const fenceMaterial = surface({ map: texture(fenceTexture), alphaTest: 0.3, roughness: 0.5, metalness: 0.2 }, 0)
   const red = colour('#d8271c')
   // Réglages du circuit (capacités communes du 2026-12-15, docs/CIRCUITS.md) : `kerbs`, couleurs des vibreurs en
-  // alternance (Djeddah vert et blanc) ; `walls`, variante des murs de rue `{ style: 'beton', fence, wraps }` (béton gris,
-  // grillage au-dessus, bâches unies par tronçon de 120 m). Le rouge et blanc reste le défaut (choix de Dylan du 2026-12-09).
+  // alternance (Djeddah vert et blanc) ; `walls`, variante des murs de rue `{ style, fence, wraps }` : `'beton'` (béton gris,
+  // grillage au-dessus, bâches unies par tronçon de 120 m) ou `'beton-rouge-blanc'` (choix de Dylan du 2026-12-15 : mur béton
+  // bas peint en blocs rouges et blancs de 5 m, usé par les roues, grillage au-dessus sur poteaux). Le rouge et blanc lisse
+  // reste le défaut (choix de Dylan du 2026-12-09).
   const options = circuitOptions(road)
   const kerbColours = options?.kerbs?.length >= 2 ? options.kerbs.map(colour) : [white, red]
   const walls = street ? options?.walls : null
+  const painted = walls?.style === 'beton-rouge-blanc'
+  const paintedMaterial = painted ? surface({ map: texture(barrierTexture), roughness: 0.88 }, 0) : null
   const steelBelt = v2(road, 'glissiere') || (walls?.wraps ? 'b' : null)
-  const belt = steelBelt ? STEEL_BELT.map(colour) : walls?.style === 'beton' ? CONCRETE_BELT.map(colour) : street ? [colour('#ebe8e1'), colour('#c8241b')] : [colour('#e8eaec'), colour('#1f4f9c'), colour('#e8eaec'), colour('#c8241b')]
+  const belt = steelBelt ? STEEL_BELT.map(colour) : painted ? [colour(PAINTED_WALL.white), colour(PAINTED_WALL.red)] : walls?.style === 'beton' ? CONCRETE_BELT.map(colour) : street ? [colour('#ebe8e1'), colour('#c8241b')] : [colour('#e8eaec'), colour('#1f4f9c'), colour('#e8eaec'), colour('#c8241b')]
   const wraps = WRAPS.map(colour)
   const beltColour = (segment) => (steelBelt === 'b' ? wraps[Math.floor(road.cumulative[wrap(segment)] / 120) % wraps.length] : belt[Math.floor(segment / (street ? 2 : 4)) % belt.length])
-  const streetFence = street && (STREET_FENCE[v2(road, 'grillage')] ?? (walls?.fence ? STREET_FENCE.a : undefined))
+  const streetFence = street && (STREET_FENCE[v2(road, 'grillage')] ?? (painted ? STREET_FENCE.c : walls?.fence ? STREET_FENCE.a : undefined))
   const tunnel = getTunnel(road)
   const underground = (i) => Boolean(tunnel) && road.cumulative[i] > tunnel.from - 2 && road.cumulative[i] < tunnel.to + 2
-  const beltHeight = street ? STREET_BELT_HEIGHT : BELT_HEIGHT
+  const beltHeight = painted ? PAINTED_WALL.height : street ? STREET_BELT_HEIGHT : BELT_HEIGHT
   const retaining = colour(street ? '#d9c8a2' : '#a9aaa6')
   const steel = colour('#8c949d')
   const { stacks, fence } = barrierLayout(road)
@@ -236,7 +247,7 @@ export function buildRoad(THREE, road, resources, around = null) {
     const faceFoot = (i) => Math.min(0, drop[wrap(i)]) - sink
     feet[side] = barrierFoot
     // Bande verticale à l'écart `offsetOf(i)` de l'axe.
-    const upright = ({ include, offsetOf, from, to, surfaceMaterial, colourOf, tile, flat }) =>
+    const upright = ({ include, offsetOf, from, to, surfaceMaterial, colourOf, tile, tileV = tile, flat }) =>
       band(THREE, group, resources, {
         count,
         columns: 2,
@@ -247,7 +258,7 @@ export function buildRoad(THREE, road, resources, around = null) {
           const i = wrap(index)
           const spot = offsetPoint(road, i, sign * offsetOf(i))
           const height = column ? to(i) : from(i)
-          return { x: spot.x, y: level(i) + height, z: spot.z, u: road.cumulative[index] / tile, v: height / tile, colour: colourOf(segment) }
+          return { x: spot.x, y: level(i) + height, z: spot.z, u: road.cumulative[index] / tile, v: height / tileV, colour: colourOf(segment) }
         },
       })
 
@@ -303,9 +314,10 @@ export function buildRoad(THREE, road, resources, around = null) {
       offsetOf: (i) => wallAt(i) - 0.02,
       from: barrierFoot,
       to: (i) => barrierFoot(i) + sink + beltHeight,
-      surfaceMaterial: beltMaterial,
+      surfaceMaterial: painted ? paintedMaterial : beltMaterial,
       colourOf: beltColour,
-      tile: 2,
+      tile: painted ? PAINTED_WALL.length : 2,
+      tileV: painted ? PAINTED_WALL.height : 2,
       flat: true,
     })
     upright({

@@ -9,6 +9,7 @@ import { getScenery, makeNearest } from '../../lib/circuit-scenery.js'
 import { rectsOverlap } from '../../lib/city-layout.js'
 import interlagos from '../../lib/circuits/interlagos.js'
 import { nearPitLane } from '../../lib/pit-lane.js'
+import { SKYLINE, skylineBlocks } from '../../lib/skyline.js'
 import { loadCircuit, withDecor } from '../helpers/circuit.js'
 
 const corners = (rect) => [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([a, b]) => {
@@ -31,9 +32,9 @@ const scenery = () => (computed ??= withDecor('interlagos', () => {
 }))
 const byId = (id) => scenery().landmarks.find((landmark) => landmark.id === id)
 
-test('Interlagos reste hors LIVE, cadre urban, sens inverse des aiguilles d’une montre', () => {
+test('Interlagos reste hors LIVE, cadre semiville, sens inverse des aiguilles d’une montre', () => {
   assert.equal(interlagos.live, false)
-  assert.equal(interlagos.setting, 'urban')
+  assert.equal(interlagos.setting, 'semiville')
   const { road } = scenery()
   assert.equal(road.clockwise, false)
   assert.ok(road.length > 4200 && road.length < 4320, `tour de ${Math.round(road.length)} m`)
@@ -90,16 +91,17 @@ test('les cinq réservoirs tiennent dans leur emprise, à droite de la Subida do
   assert.ok(reservoirs.s > 3500 && reservoirs.s < 3640)
 })
 
-test('la ville générique est là, basse, et ne touche ni un repère ni la rive du lac', () => {
-  const { city, landmarks } = scenery()
-  const generic = city.filter((building) => !building.landmark)
-  assert.ok(generic.length > 200, `${generic.length} immeubles`)
-  assert.ok(generic.every((building) => building.floors <= interlagos.palette.tallest), 'immeubles plus hauts que la palette')
-  for (const landmark of landmarks) {
-    const touching = generic.filter((building) => rectsOverlap(building, landmark, 0))
-    assert.equal(touching.length, 0, `${landmark.id} : ${touching.length} immeubles dessus`)
-  }
-  // Centre du lac (OSM way 138417940, recalé dans le repère du jeu) : rien à moins de 90 m.
+test('cadre semi-ville : aucun immeuble générique près de la piste, la ville seulement au loin, basse, hors du lac', () => {
+  const { road, city, landmarks } = scenery()
+  assert.equal(city.filter((building) => !building.landmark).length, 0, 'immeubles génériques près de la piste')
+  assert.ok(landmarks.length > 0)
+  const blocks = withDecor('interlagos', () => skylineBlocks(road))
+  assert.ok(blocks.length > 100, `${blocks.length} pâtés lointains`)
+  const nearest = makeNearest(road)
+  for (const block of blocks) assert.ok(nearest(block.x, block.z, SKYLINE.from) >= SKYLINE.from - 0.01, 'pâté trop près de la piste')
+  assert.ok(blocks.every((block) => block.h <= 22 * SKYLINE.floorHeight), 'pâté trop haut')
+  // Centre du lac (OSM way 138417940, recalé dans le repère du jeu) : la ville loin de la piste ne le recouvre pas non plus
+  // plus près que sa propre limite (le lac est à moins de 620 m de la piste, donc hors de la zone des pâtés).
   const lake = { x: 338, z: 307 }
-  assert.equal(generic.filter((building) => Math.hypot(building.x - lake.x, building.z - lake.z) < 90).length, 0)
+  assert.equal(blocks.filter((block) => Math.hypot(block.x - lake.x, block.z - lake.z) < 90).length, 0)
 })

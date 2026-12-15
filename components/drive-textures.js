@@ -87,8 +87,19 @@ function grass() {
       const patch = fbm(noise, u * 5, v * 5, 4, 5)
       const grain = noise(u * 160, v * 160, 160)
       const shade = 0.78 + patch * 0.32 + (grain - 0.5) * 0.28
-      return [78 * shade, 112 * shade, 46 * shade]
+      // Plages jaunies (herbe sèche, piétinée) et plages plus sombres (trèfle, herbe drue), à deux échelles.
+      const dry = Math.max(0, fbm(noise, u * 3 + 11, v * 3 + 4, 3, 3) - 0.56) * 3.2
+      const lush = Math.max(0, 0.42 - fbm(noise, u * 9 + 2, v * 9 + 7, 2, 9)) * 2.4
+      return [(78 + dry * 70 - lush * 20) * shade, (112 + dry * 38 - lush * 12) * shade, (46 + dry * 26 - lush * 16) * shade]
     })
+    // Terre à nu et petits cailloux entre les touffes.
+    for (let speck = 0; speck < 900; speck += 1) {
+      const x = random() * width
+      const y = random() * height
+      context.fillStyle = random() < 0.7 ? 'rgba(98,78,52,0.5)' : 'rgba(170,162,140,0.55)'
+      tiled(width, (ox, oy) => context.fillRect(x + ox, y + oy, 1.5 + random() * 2, 1.5 + random() * 2))
+      if (speck % 300 === 299) yield
+    }
     context.lineWidth = 1.4
     for (let blade = 0; blade < 5000; blade += 1) {
       const x = random() * width
@@ -545,11 +556,668 @@ function tower() {
   })
 }
 
+
+// Mur de bord de piste en béton (villes, 2026-12-15) : une longueur de 5 m sur 1,25 m de haut (deux blocs de 2,5 m, joint
+// au milieu et à la fin), béton clair et grenu, bas sali par la poussière et la gomme, traces de pneus et rayures,
+// couvre-joint en haut. Presque blanc : le rouge et le blanc de la peinture viennent de la couleur des sommets, la saleté
+// reste sombre par-dessus (une peinture neuve est trop propre). Dessin de Claude.
+function barrier() {
+  const noise = createNoise('mur-beton')
+  const random = seededRandom('mur-beton-traces')
+  return drawing('mur-beton', 1024, 256, function* (context, width, height) {
+    yield* paintPixels(context, width, height, (u, v) => {
+      const patch = fbm(noise, u * 16, v * 4, 4, 16)
+      const grain = noise(u * 512, v * 128, 512)
+      const dirt = Math.pow(Math.max(0, v - 0.62) / 0.38, 1.6) // v : 0 en haut du canevas, 1 au pied du mur // poussière et gomme projetées par les roues
+      const value = 246 + (patch - 0.5) * 26 + (grain - 0.5) * 16 - dirt * 62
+      return [value, value - 1, value - 3]
+    })
+    // Joints entre blocs : un bloc fait 2,5 m, donc un joint à 0 et un au milieu.
+    for (const x of [0, width / 2]) {
+      context.fillStyle = 'rgba(30,28,26,0.55)'
+      context.fillRect(x - 2, 0, 4, height)
+      context.fillStyle = 'rgba(255,255,255,0.22)'
+      context.fillRect(x + 2, 0, 2, height)
+    }
+    yield
+    // Couvre-joint : liseré sombre sous le sommet, bord clair.
+    context.fillStyle = 'rgba(40,38,34,0.3)'
+    context.fillRect(0, 26, width, 3)
+    context.fillStyle = 'rgba(255,255,255,0.3)'
+    context.fillRect(0, 0, width, 5)
+    // Traces de pneus : rayures noires et obliques, plus denses près du pied.
+    for (let mark = 0; mark < 26; mark += 1) {
+      const x = random() * width
+      const y = height * (0.42 + random() * 0.5)
+      const run = 26 + random() * 120
+      context.strokeStyle = `rgba(18,16,16,${0.16 + random() * 0.3})`
+      context.lineWidth = 2 + random() * 6
+      context.beginPath()
+      context.moveTo(x, y)
+      context.lineTo(x + run, y - run * (0.02 + random() * 0.14))
+      context.stroke()
+    }
+    yield
+    // Rayures claires (frottements) et éclats.
+    for (let scratch = 0; scratch < 40; scratch += 1) {
+      const x = random() * width
+      const y = random() * height * 0.9
+      context.strokeStyle = `rgba(120,118,112,${0.2 + random() * 0.25})`
+      context.lineWidth = 1 + random() * 1.4
+      context.beginPath()
+      context.moveTo(x, y)
+      context.lineTo(x + 8 + random() * 40, y + (random() - 0.5) * 8)
+      context.stroke()
+    }
+    // Quelques coulures d'eau sous le sommet.
+    for (let drip = 0; drip < 18; drip += 1) {
+      const x = random() * width
+      const long = 14 + random() * 70
+      const streak = context.createLinearGradient(0, 30, 0, 30 + long)
+      streak.addColorStop(0, 'rgba(70,64,56,0.22)')
+      streak.addColorStop(1, 'rgba(70,64,56,0)')
+      context.fillStyle = streak
+      context.fillRect(x, 30, 2 + random() * 3, long)
+    }
+  })
+}
+
+// Une travée d'étage en pierre (3,2 m sur 3,2 m) : pierre claire ou granit à assises régulières, haute fenêtre étroite sans
+// volets dans un encadrement saillant (linteau, appui), corniche en haut de la travée. Presque blanche : la teinte de
+// chaque immeuble vient de la couleur des sommets (pierre miel, crème, gris). Façade « pierre et hautes fenêtres » de
+// Singapour et de Bakou (choix de Dylan du 2026-12-15). Dessin de Claude.
+function stoneFacade() {
+  const noise = createNoise('pierre-facade')
+  const random = seededRandom('pierre-facade-blocs')
+  const courses = 8 // assises de 0,4 m
+  const tones = Array.from({ length: courses * 3 }, () => random())
+  return drawing('pierre-facade', 256, 256, function* (context, width, height) {
+    yield* paintPixels(context, width, height, (u, v) => {
+      const course = Math.floor(v * courses)
+      const edge = Math.abs((v * courses) % 1)
+      const shift = (course % 2) * 0.5
+      const blockU = (((u * 2 + shift) % 1) + 1) % 1
+      const joint = edge < 0.05 || blockU < 0.025 || blockU > 0.975
+      const block = tones[(course * 3 + Math.floor(u * 2 + shift)) % tones.length]
+      const patch = fbm(noise, u * 4, v * 4, 4, 4)
+      const grain = noise(u * 128, v * 128, 128)
+      const value = 232 + (block - 0.5) * 22 + (patch - 0.5) * 20 + (grain - 0.5) * 14 - v * 8
+      const shade = joint ? value - 46 : value
+      return [shade, shade - 2, shade - 6]
+    })
+    yield
+    // Corniche : moulure saillante en haut de la travée (clair dessus, ombre dessous).
+    context.fillStyle = 'rgba(255,255,255,0.5)'
+    context.fillRect(0, 0, width, 5)
+    context.fillStyle = 'rgba(250,246,238,0.96)'
+    context.fillRect(0, 5, width, 14)
+    context.fillStyle = 'rgba(40,34,26,0.34)'
+    context.fillRect(0, 19, width, 8)
+    context.fillStyle = 'rgba(40,34,26,0.14)'
+    context.fillRect(0, 27, width, 6)
+    // Encadrement : montants et linteau saillants, un peu plus clairs, avec leur ombre à droite et dessous.
+    const frame = { x: 94, y: 56, w: 68, h: 150 }
+    context.fillStyle = 'rgba(40,34,26,0.3)'
+    context.fillRect(frame.x - 8 + 5, frame.y - 10 + 5, frame.w + 16, frame.h + 24)
+    context.fillStyle = '#f1ece1'
+    context.fillRect(frame.x - 8, frame.y - 10, frame.w + 16, frame.h + 24)
+    // Vitrage : haute fenêtre, ciel reflété en haut, sombre en bas, un meneau et une traverse haute.
+    const glass = context.createLinearGradient(0, frame.y, 0, frame.y + frame.h)
+    glass.addColorStop(0, '#68798a')
+    glass.addColorStop(1, '#1f2832')
+    context.fillStyle = glass
+    context.fillRect(frame.x, frame.y, frame.w, frame.h)
+    context.fillStyle = 'rgba(255,255,255,0.13)'
+    context.beginPath()
+    context.moveTo(frame.x, frame.y)
+    context.lineTo(frame.x + frame.w * 0.7, frame.y)
+    context.lineTo(frame.x, frame.y + frame.h * 0.5)
+    context.fill()
+    context.fillStyle = '#ece7da'
+    context.fillRect(frame.x + frame.w / 2 - 2, frame.y, 4, frame.h)
+    context.fillRect(frame.x, frame.y + frame.h * 0.24, frame.w, 4)
+    // Appui saillant et son ombre.
+    context.fillStyle = '#e3ddcd'
+    context.fillRect(frame.x - 12, frame.y + frame.h + 14, frame.w + 24, 8)
+    context.fillStyle = 'rgba(40,34,26,0.32)'
+    context.fillRect(frame.x - 12, frame.y + frame.h + 22, frame.w + 24, 6)
+  })
+}
+
+// Rez-de-chaussée en pierre : soubassement à bossages (joints creusés), haute vitrine rectangulaire à linteau et
+// entablement, sans arcade. Même teinte par les sommets que la travée. Dessin de Claude.
+function stoneShop() {
+  const noise = createNoise('pierre-rez')
+  return drawing('pierre-rez', 256, 256, function* (context, width, height) {
+    yield* paintPixels(context, width, height, (u, v) => {
+      const course = Math.floor(v * 6)
+      const edge = (v * 6) % 1
+      const patch = fbm(noise, u * 4, v * 4, 4, 4)
+      const grain = noise(u * 128, v * 128, 128)
+      const value = 224 + (patch - 0.5) * 24 + (grain - 0.5) * 14 - (course % 2) * 4
+      return [edge < 0.07 ? value - 52 : value, edge < 0.07 ? value - 54 : value - 2, edge < 0.07 ? value - 58 : value - 7]
+    })
+    yield
+    context.fillStyle = 'rgba(40,34,26,0.3)'
+    context.fillRect(50 + 5, 44 + 5, 164, 212)
+    context.fillStyle = '#f1ece1'
+    context.fillRect(46, 40, 164, 216)
+    context.fillStyle = '#1f2630'
+    context.fillRect(62, 62, 132, 194)
+    const light = context.createLinearGradient(0, 100, 0, 256)
+    light.addColorStop(0, 'rgba(214,170,98,0)')
+    light.addColorStop(1, 'rgba(214,170,98,0.55)')
+    context.fillStyle = light
+    context.fillRect(62, 100, 132, 156)
+    context.fillStyle = '#ece7da'
+    context.fillRect(126, 62, 4, 194)
+    context.fillStyle = '#e3ddcd'
+    context.fillRect(40, 30, 176, 12) // entablement
+    context.fillStyle = 'rgba(40,34,26,0.34)'
+    context.fillRect(40, 42, 176, 6)
+    context.fillStyle = 'rgba(40,34,26,0.3)'
+    context.fillRect(0, 0, width, 5)
+  })
+}
+
+// --- Façades variées des immeubles de ville (2026-12-15, Dylan : « trop lisse, pas représentatif de la réalité ») -----
+// Une image de 4 × 4 travées (ATLAS) au lieu d'une travée répétée : chaque fenêtre a ses volets, son rideau, son balcon,
+// son climatiseur, ses coulures. La texture est répétée au quart (`repeat` 1/4), comme l'image des fenêtres allumées de
+// drive-night.js : les vitres restent aux mêmes places dans chaque travée, donc la nuit tombe toujours sur une vitre.
+// Chaque immeuble décale le motif d'un nombre entier de travées (drive-city.js). Dessins de Claude.
+const ATLAS = 4
+const BAY = 256
+
+// Coulure grise qui descend d'un appui sur `long` px.
+function streak(context, x, y, width, long, alpha) {
+  const fade = context.createLinearGradient(0, y, 0, y + long)
+  fade.addColorStop(0, `rgba(58,52,44,${alpha})`)
+  fade.addColorStop(1, 'rgba(58,52,44,0)')
+  context.fillStyle = fade
+  context.fillRect(x, y, width, long)
+}
+
+// Vitre (mêmes places que PANES de drive-night.js) : ciel reflété, ou pièce sombre, ou rideau clair, avec un reflet en biais.
+function pane(context, random, x, y, w, h) {
+  const kind = random()
+  const glass = context.createLinearGradient(0, y, 0, y + h)
+  if (kind < 0.45) {
+    glass.addColorStop(0, '#6f8597')
+    glass.addColorStop(1, '#25303b')
+  } else if (kind < 0.75) {
+    glass.addColorStop(0, '#3a4148')
+    glass.addColorStop(1, '#16191c')
+  } else {
+    glass.addColorStop(0, '#5a6670')
+    glass.addColorStop(1, '#2b3138')
+  }
+  context.fillStyle = glass
+  context.fillRect(x, y, w, h)
+  if (kind >= 0.75) {
+    // Rideau : voile clair qui descend d'une tringle, plus ou moins tiré.
+    const drawn = 0.35 + random() * 0.6
+    context.fillStyle = random() < 0.5 ? 'rgba(232,224,206,0.72)' : 'rgba(214,196,168,0.7)'
+    context.fillRect(x, y, w * drawn, h)
+    context.fillStyle = 'rgba(120,104,84,0.25)'
+    for (let fold = x + 6; fold < x + w * drawn; fold += 9) context.fillRect(fold, y, 2, h)
+  }
+  context.fillStyle = `rgba(255,255,255,${0.06 + random() * 0.12})`
+  context.beginPath()
+  context.moveTo(x, y)
+  context.lineTo(x + w * 0.55, y)
+  context.lineTo(x, y + h * 0.5)
+  context.fill()
+}
+
+// Enduit de toute l'image : grain, plages, et une teinte un peu différente par travée (ravalements faits à des dates
+// différentes).
+function* plaster(context, size, noise, tones) {
+  yield* paintPixels(context, size, size, (u, v) => {
+    const cell = tones[Math.floor(v * ATLAS) * ATLAS + Math.floor(u * ATLAS)]
+    const patch = fbm(noise, u * 6, v * 6, 3, 6)
+    const grain = noise(u * 256, v * 256, 256)
+    const value = 234 + (patch - 0.5) * 30 + (grain - 0.5) * 14 + cell * 10
+    return [value, value - 1, value - 5]
+  })
+}
+
+function facadeAtlas() {
+  const noise = createNoise('facade-atlas')
+  const random = seededRandom('facade-atlas-travees')
+  const tones = Array.from({ length: ATLAS * ATLAS }, () => random() - 0.5)
+  return drawing('facade-atlas', BAY * ATLAS, BAY * ATLAS, function* (context, size) {
+    yield* plaster(context, size, noise, tones)
+    for (let row = 0; row < ATLAS; row += 1) {
+      for (let column = 0; column < ATLAS; column += 1) {
+        const ox = column * BAY
+        const oy = row * BAY
+        // Corniche de l'étage.
+        context.fillStyle = 'rgba(70,60,48,0.24)'
+        context.fillRect(ox, oy + BAY - 6, BAY, 6)
+        context.fillStyle = 'rgba(255,255,255,0.32)'
+        context.fillRect(ox, oy, BAY, 3)
+        // Encadrement de pierre ou d'enduit lisse.
+        context.fillStyle = '#efe9dc'
+        context.fillRect(ox + 80, oy + 38, 96, 160)
+        pane(context, random, ox + 88, oy + 46, 80, 144)
+        context.fillStyle = '#efe9dc'
+        context.fillRect(ox + 124, oy + 46, 8, 144)
+        context.fillRect(ox + 88, oy + 106, 80, 7)
+        // Volets : ouverts (de part et d'autre), à moitié rabattus (sur le bord de la fenêtre), ou absents.
+        const shutters = random()
+        const slats = (x, y, w, h) => {
+          context.fillStyle = 'rgba(40,36,30,0.6)'
+          context.fillRect(x, y, w, h)
+          context.strokeStyle = 'rgba(255,255,255,0.16)'
+          context.lineWidth = 1.2
+          for (let slat = y + 6; slat < y + h - 2; slat += 7) {
+            context.beginPath()
+            context.moveTo(x + 2, slat)
+            context.lineTo(x + w - 2, slat)
+            context.stroke()
+          }
+        }
+        if (shutters < 0.55) for (const x of [46, 178]) slats(ox + x, oy + 44, 32, 150)
+        else if (shutters < 0.75) {
+          slats(ox + 60, oy + 44, 28, 150)
+          slats(ox + 168, oy + 44, 28, 150)
+        }
+        // Appui, et sa coulure sous chaque coin.
+        context.fillStyle = '#d2ccbd'
+        context.fillRect(ox + 72, oy + 198, 112, 10)
+        context.fillStyle = 'rgba(40,34,26,0.32)'
+        context.fillRect(ox + 72, oy + 208, 112, 6)
+        const dirt = 0.12 + random() * 0.22
+        streak(context, ox + 74 + random() * 8, oy + 214, 6 + random() * 6, 30 + random() * 40, dirt)
+        streak(context, ox + 166 + random() * 8, oy + 214, 6 + random() * 6, 24 + random() * 40, dirt)
+        // Balcon : dalle, garde-corps à barreaux devant le bas de la fenêtre.
+        if (random() < 0.32) {
+          context.fillStyle = 'rgba(40,34,26,0.35)'
+          context.fillRect(ox + 52, oy + 214, 152, 10)
+          context.fillStyle = '#e4ded0'
+          context.fillRect(ox + 52, oy + 204, 152, 10)
+          context.fillStyle = 'rgba(34,32,30,0.85)'
+          context.fillRect(ox + 54, oy + 150, 148, 4)
+          for (let bar = ox + 58; bar < ox + 200; bar += 9) context.fillRect(bar, oy + 150, 2.4, 54)
+          if (random() < 0.5) {
+            // Pots de fleurs sur le balcon.
+            for (let pot = 0; pot < 3; pot += 1) {
+              const px = ox + 64 + random() * 120
+              context.fillStyle = '#9a5a3a'
+              context.fillRect(px, oy + 188, 14, 16)
+              context.fillStyle = random() < 0.5 ? '#4f7a3a' : '#6b8f3c'
+              context.beginPath()
+              context.arc(px + 7, oy + 184, 10, 0, Math.PI * 2)
+              context.fill()
+            }
+          }
+        } else if (random() < 0.3) {
+          // Climatiseur sous la fenêtre, sa grille et la trace d'eau de condensation.
+          const ax = ox + (random() < 0.5 ? 92 : 128)
+          context.fillStyle = 'rgba(30,28,26,0.3)'
+          context.fillRect(ax + 3, oy + 218, 40, 26)
+          context.fillStyle = '#d9d9d4'
+          context.fillRect(ax, oy + 215, 40, 26)
+          context.fillStyle = 'rgba(60,60,60,0.55)'
+          for (let grille = 0; grille < 5; grille += 1) context.fillRect(ax + 4, oy + 219 + grille * 4, 22, 1.5)
+          context.beginPath()
+          context.arc(ax + 32, oy + 228, 6, 0, Math.PI * 2)
+          context.fill()
+          streak(context, ax + 18, oy + 241, 3, 15, 0.35)
+        }
+      }
+      yield
+    }
+    // Descente d'eau pluviale sur le bord d'une travée sur quatre, de haut en bas.
+    for (let column = 0; column < ATLAS; column += 1) {
+      if (random() < 0.5) continue
+      const x = column * BAY + 6
+      context.fillStyle = 'rgba(70,66,60,0.55)'
+      context.fillRect(x, 0, 7, size)
+      context.fillStyle = 'rgba(255,255,255,0.18)'
+      context.fillRect(x + 1, 0, 2, size)
+    }
+  })
+}
+
+// Tour : mur-rideau dont les vitres changent d'une travée à l'autre (stores baissés à des hauteurs différentes, bureaux
+// sombres, reflet plus ou moins fort), et quelques panneaux opaques.
+function towerAtlas() {
+  const random = seededRandom('tour-atlas')
+  return drawing('tour-atlas', BAY * ATLAS, BAY * ATLAS, function* (context, size) {
+    for (let row = 0; row < ATLAS; row += 1) {
+      for (let column = 0; column < ATLAS; column += 1) {
+        const ox = column * BAY
+        const oy = row * BAY
+        for (const [x, y, w, h] of [[4, 0, 120, 204], [130, 0, 120, 204]]) {
+          const glass = context.createLinearGradient(0, oy + y, 0, oy + y + h)
+          const light = 0.82 + random() * 0.3
+          glass.addColorStop(0, `rgb(${185 * light},${198 * light},${207 * light})`)
+          glass.addColorStop(0.75, `rgb(${111 * light},${127 * light},${139 * light})`)
+          glass.addColorStop(1, `rgb(${93 * light},${107 * light},${117 * light})`)
+          context.fillStyle = glass
+          context.fillRect(ox + x, oy + y, w, h)
+          const blind = random()
+          if (blind < 0.45) {
+            // Store à lames baissé jusqu'à une hauteur au hasard.
+            const down = h * (0.2 + random() * 0.75)
+            context.fillStyle = 'rgba(226,224,214,0.62)'
+            context.fillRect(ox + x, oy + y, w, down)
+            context.fillStyle = 'rgba(120,118,110,0.3)'
+            for (let slat = oy + y + 4; slat < oy + y + down; slat += 5) context.fillRect(ox + x, slat, w, 1)
+          } else if (blind < 0.6) {
+            context.fillStyle = 'rgba(20,26,32,0.4)' // bureau sombre derrière la vitre
+            context.fillRect(ox + x, oy + y, w, h)
+          }
+        }
+        context.fillStyle = `rgba(255,255,255,${0.06 + random() * 0.12})` // reflet en biais
+        context.beginPath()
+        context.moveTo(ox, oy + 150)
+        context.lineTo(ox + 150, oy)
+        context.lineTo(ox + 210, oy)
+        context.lineTo(ox, oy + 210)
+        context.fill()
+        context.fillStyle = '#e8eaea' // allège et nez de dalle
+        context.fillRect(ox, oy + 206, BAY, 50)
+        context.fillStyle = 'rgba(0,0,0,0.18)'
+        context.fillRect(ox, oy + 206, BAY, 3)
+        context.fillStyle = 'rgba(70,74,78,0.22)' // salissure sous le nez de dalle
+        context.fillRect(ox, oy + 240, BAY, 16)
+        context.fillStyle = '#dfe2e3' // meneaux
+        for (const x of [0, 126, 252]) context.fillRect(ox + x - 2, oy, 6, BAY)
+      }
+      yield
+    }
+  })
+}
+
+// Pierre : assises, hautes fenêtres à encadrement saillant, avec rideaux, balconnets de fer et coulures variés.
+function stoneAtlas() {
+  const noise = createNoise('pierre-atlas')
+  const random = seededRandom('pierre-atlas-travees')
+  const courses = 8
+  const tones = Array.from({ length: ATLAS * courses * 8 }, () => random())
+  return drawing('pierre-atlas', BAY * ATLAS, BAY * ATLAS, function* (context, size) {
+    yield* paintPixels(context, size, size, (u, v) => {
+      const rows = courses * ATLAS
+      const course = Math.floor(v * rows)
+      const edge = (v * rows) % 1
+      const shift = (course % 2) * 0.5
+      const blockU = (((u * 8 + shift) % 1) + 1) % 1
+      const joint = edge < 0.05 || blockU < 0.025 || blockU > 0.975
+      const block = tones[(course * 8 + Math.floor(u * 8 + shift)) % tones.length]
+      const patch = fbm(noise, u * 6, v * 6, 3, 6)
+      const grain = noise(u * 256, v * 256, 256)
+      const value = 232 + (block - 0.5) * 24 + (patch - 0.5) * 24 + (grain - 0.5) * 14
+      const shade = joint ? value - 44 : value
+      return [shade, shade - 2, shade - 6]
+    })
+    for (let row = 0; row < ATLAS; row += 1) {
+      for (let column = 0; column < ATLAS; column += 1) {
+        const ox = column * BAY
+        const oy = row * BAY
+        context.fillStyle = 'rgba(255,255,255,0.5)'
+        context.fillRect(ox, oy, BAY, 5)
+        context.fillStyle = 'rgba(250,246,238,0.96)'
+        context.fillRect(ox, oy + 5, BAY, 14)
+        context.fillStyle = 'rgba(40,34,26,0.34)'
+        context.fillRect(ox, oy + 19, BAY, 8)
+        const frame = { x: ox + 94, y: oy + 56, w: 68, h: 150 }
+        context.fillStyle = 'rgba(40,34,26,0.3)'
+        context.fillRect(frame.x - 3, frame.y - 5, frame.w + 16, frame.h + 24)
+        context.fillStyle = '#f1ece1'
+        context.fillRect(frame.x - 8, frame.y - 10, frame.w + 16, frame.h + 24)
+        pane(context, random, frame.x, frame.y, frame.w, frame.h)
+        context.fillStyle = '#ece7da'
+        context.fillRect(frame.x + frame.w / 2 - 2, frame.y, 4, frame.h)
+        context.fillRect(frame.x, frame.y + frame.h * 0.24, frame.w, 4)
+        context.fillStyle = '#e3ddcd'
+        context.fillRect(frame.x - 12, frame.y + frame.h + 14, frame.w + 24, 8)
+        context.fillStyle = 'rgba(40,34,26,0.32)'
+        context.fillRect(frame.x - 12, frame.y + frame.h + 22, frame.w + 24, 6)
+        streak(context, frame.x - 10 + random() * 6, frame.y + frame.h + 28, 5 + random() * 5, 14 + random() * 22, 0.12 + random() * 0.2)
+        streak(context, frame.x + frame.w + random() * 6, frame.y + frame.h + 28, 5 + random() * 5, 14 + random() * 22, 0.12 + random() * 0.2)
+        if (random() < 0.35) {
+          // Balconnet de fer forgé devant le bas de la fenêtre.
+          context.fillStyle = 'rgba(28,28,30,0.9)'
+          context.fillRect(frame.x - 6, frame.y + frame.h - 34, frame.w + 12, 3)
+          context.fillRect(frame.x - 6, frame.y + frame.h + 10, frame.w + 12, 3)
+          for (let bar = frame.x - 4; bar < frame.x + frame.w + 6; bar += 7) context.fillRect(bar, frame.y + frame.h - 34, 2, 46)
+        }
+      }
+      yield
+    }
+  })
+}
+
+// Rez-de-chaussée : quatre boutiques côte à côte (une par colonne de l'image) : porte voûtée, vitrine sous un store
+// rayé, café à grandes baies sous un bandeau sombre, boutique à devanture de bois. Vitrine toujours au même endroit
+// (PANES.shop de drive-night.js). Pas de texte ni d'enseigne de marque.
+function shopAtlas() {
+  const noise = createNoise('rez-atlas')
+  const random = seededRandom('rez-atlas-boutiques')
+  const awnings = [['#8c2f2a', '#efe6d2'], ['#2f5d46', '#efe6d2'], ['#2d3f66', '#e9e4d6'], ['#a8742c', '#f1ead8']]
+  return drawing('rez-atlas', BAY * ATLAS, BAY, function* (context, width, height) {
+    yield* paintPixels(context, width, height, (u, v) => {
+      const patch = fbm(noise, u * 12, v * 3, 3, 12)
+      const grain = noise(u * 512, v * 128, 512)
+      const dirt = Math.pow(Math.max(0, v - 0.8) / 0.2, 2) * 34 // pied du mur sali
+      const value = 214 + (patch - 0.5) * 30 + (grain - 0.5) * 14 - dirt
+      return [value, value - 2, value - 7]
+    })
+    for (let column = 0; column < ATLAS; column += 1) {
+      const ox = column * BAY
+      context.fillStyle = 'rgba(60,50,40,0.16)'
+      for (let course = 32; course < height; course += 32) context.fillRect(ox, course, BAY, 2)
+      const kind = column
+      const glow = () => {
+        const light = context.createLinearGradient(0, 120, 0, 256)
+        light.addColorStop(0, 'rgba(214,170,98,0)')
+        light.addColorStop(1, 'rgba(214,170,98,0.45)')
+        context.fillStyle = light
+        context.fillRect(ox + 60, 120, 136, 136)
+      }
+      if (kind === 0) {
+        // Porte voûtée (l'ancien rez-de-chaussée).
+        context.fillStyle = '#f2eee4'
+        context.beginPath()
+        context.moveTo(ox + 40, 256)
+        context.lineTo(ox + 40, 96)
+        context.arc(ox + 128, 96, 88, Math.PI, 0)
+        context.lineTo(ox + 216, 256)
+        context.fill()
+        context.fillStyle = '#2a2622'
+        context.beginPath()
+        context.moveTo(ox + 52, 256)
+        context.lineTo(ox + 52, 98)
+        context.arc(ox + 128, 98, 76, Math.PI, 0)
+        context.lineTo(ox + 204, 256)
+        context.fill()
+        glow()
+      } else {
+        // Devanture : cadre, vitrine, soubassement.
+        const wood = kind === 3
+        context.fillStyle = wood ? '#4a3424' : '#2c2a28'
+        context.fillRect(ox + 36, 70, 184, 186)
+        pane(context, random, ox + 60, 120, 136, 112)
+        context.fillStyle = wood ? '#5a4030' : '#3a3734'
+        context.fillRect(ox + 60, 232, 136, 24)
+        context.fillRect(ox + 124, 120, 6, 112)
+        glow()
+        if (kind === 1) {
+          // Store rayé déroulé au-dessus de la vitrine, ombre portée dessous.
+          const [dark, light] = awnings[Math.floor(random() * awnings.length)]
+          for (let stripe = 0; stripe < 8; stripe += 1) {
+            context.fillStyle = stripe % 2 ? light : dark
+            context.fillRect(ox + 30 + stripe * 24.5, 78, 24.5, 34)
+          }
+          context.fillStyle = dark
+          for (let scallop = 0; scallop < 8; scallop += 1) {
+            context.beginPath()
+            context.arc(ox + 42 + scallop * 24.5, 112, 12, 0, Math.PI)
+            context.fill()
+          }
+          context.fillStyle = 'rgba(20,16,12,0.35)'
+          context.fillRect(ox + 36, 124, 184, 14)
+        } else {
+          // Bandeau d'enseigne sans texte.
+          context.fillStyle = kind === 2 ? '#1f2a26' : '#6b4a2e'
+          context.fillRect(ox + 36, 74, 184, 36)
+          context.fillStyle = 'rgba(255,255,255,0.18)'
+          context.fillRect(ox + 36, 74, 184, 3)
+        }
+      }
+      context.fillStyle = 'rgba(40,34,26,0.3)'
+      context.fillRect(ox, 0, BAY, 5)
+      yield
+    }
+  })
+}
+
+// Sol des villes (7 m, GRASS_TILE de drive-terrain.js) : dalles de 0,8 × 0,6 m posées en quinconce, une teinte par
+// dalle, joints sombres, taches d'huile et de pluie, chewing-gums, fissures, une plaque d'égout. Presque blanc : la
+// teinte vient de la couleur des sommets (palette `ground` de la ville). Dessin de Claude.
+function pavement() {
+  const noise = createNoise('dalles')
+  const random = seededRandom('dalles-pose')
+  const size = 1024
+  const across = 9 // dalles par répétition en largeur (7 m / 0,78 m)
+  const down = 12 // rangs par répétition (7 m / 0,58 m)
+  const tones = Array.from({ length: across * down }, () => random())
+  return drawing('dalles', size, size, function* (context) {
+    yield* paintPixels(context, size, size, (u, v) => {
+      const rowAt = v * down
+      const row = Math.floor(rowAt)
+      const shifted = u * across + (row % 2) * 0.5
+      const column = Math.floor(shifted)
+      const edgeU = shifted - column
+      const edgeV = rowAt - row
+      const joint = edgeU < 0.035 || edgeU > 0.965 || edgeV < 0.045 || edgeV > 0.955
+      const tone = tones[(row * across + (((column % across) + across) % across)) % tones.length]
+      const patch = fbm(noise, u * 5, v * 5, 4, 5)
+      const grain = noise(u * 400, v * 400, 400)
+      const value = 222 + (tone - 0.5) * 26 + (patch - 0.5) * 34 + (grain - 0.5) * 20
+      return joint ? [value - 70, value - 72, value - 74] : [value, value - 2, value - 6]
+    })
+    // Taches : huile et eau séchée, bords flous.
+    for (let stain = 0; stain < 34; stain += 1) {
+      const x = random() * size
+      const y = random() * size
+      const radius = 10 + random() * 46
+      const blot = context.createRadialGradient(x, y, 0, x, y, radius)
+      const alpha = 0.08 + random() * 0.18
+      blot.addColorStop(0, `rgba(40,36,32,${alpha})`)
+      blot.addColorStop(1, 'rgba(40,36,32,0)')
+      tiled(size, (ox, oy) => {
+        context.fillStyle = blot
+        context.save()
+        context.translate(ox, oy)
+        context.fillRect(x - radius, y - radius, radius * 2, radius * 2)
+        context.restore()
+      })
+    }
+    yield
+    // Chewing-gums écrasés et petits éclats.
+    for (let dot = 0; dot < 260; dot += 1) {
+      context.fillStyle = random() < 0.7 ? 'rgba(70,66,60,0.45)' : 'rgba(250,248,240,0.5)'
+      context.beginPath()
+      context.arc(random() * size, random() * size, 1.5 + random() * 3, 0, Math.PI * 2)
+      context.fill()
+    }
+    // Fissures : lignes brisées sombres.
+    context.strokeStyle = 'rgba(50,46,40,0.5)'
+    context.lineWidth = 1.4
+    for (let crack = 0; crack < 9; crack += 1) {
+      let x = random() * size
+      let y = random() * size
+      context.beginPath()
+      context.moveTo(x, y)
+      for (let step = 0; step < 6; step += 1) {
+        x += (random() - 0.5) * 40
+        y += (random() - 0.5) * 40
+        context.lineTo(x, y)
+      }
+      context.stroke()
+    }
+    yield
+    // Plaque d'égout en fonte (0,7 m) : cercle, nervures, rouille sur le bord.
+    const mx = 300
+    const my = 640
+    context.fillStyle = 'rgba(30,26,22,0.6)'
+    context.beginPath()
+    context.arc(mx, my, 56, 0, Math.PI * 2)
+    context.fill()
+    context.fillStyle = '#4a4844'
+    context.beginPath()
+    context.arc(mx, my, 51, 0, Math.PI * 2)
+    context.fill()
+    context.strokeStyle = 'rgba(20,20,20,0.6)'
+    context.lineWidth = 3
+    for (let rib = -40; rib <= 40; rib += 10) {
+      context.beginPath()
+      context.moveTo(mx - 44, my + rib)
+      context.lineTo(mx + 44, my + rib)
+      context.stroke()
+    }
+    context.strokeStyle = 'rgba(122,74,42,0.5)'
+    context.lineWidth = 4
+    context.beginPath()
+    context.arc(mx, my, 50, 0, Math.PI * 2)
+    context.stroke()
+  })
+}
+
+// Mélange deux échelles d'une même texture répétée (la seconde tournée et 2,7 fois plus grande) selon un bruit doux,
+// et module un peu la clarté à grande échelle : le motif ne se voit plus revenir tous les 7 m. Calcul dans le shader,
+// aucune image en plus. Pour le sol (herbe, dalles, gravier).
+export function breakTiling(material) {
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        float tileHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float tileNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 s = f * f * (3.0 - 2.0 * f);
+          return mix(mix(tileHash(i), tileHash(i + vec2(1.0, 0.0)), s.x), mix(tileHash(i + vec2(0.0, 1.0)), tileHash(i + vec2(1.0, 1.0)), s.x), s.y);
+        }`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#ifdef USE_MAP
+          vec2 tileA = vMapUv;
+          vec2 tileB = mat2(0.8, -0.6, 0.6, 0.8) * vMapUv * 0.37 + vec2(0.31, 0.17);
+          float tileMix = smoothstep(0.3, 0.7, tileNoise(vMapUv * 0.21));
+          vec4 sampledDiffuseColor = mix(texture2D(map, tileA), texture2D(map, tileB), tileMix);
+          sampledDiffuseColor.rgb *= 0.86 + 0.28 * tileNoise(vMapUv * 0.06 + 7.3);
+          diffuseColor *= sampledDiffuseColor;
+        #endif`,
+      )
+  }
+  material.customProgramCacheKey = () => 'casse-la-repetition'
+  return material
+}
+
+// Image répétée au quart : une répétition de la boîte (une travée) montre une case de l'image.
+function atlasTexture(THREE, made, rows = ATLAS) {
+  const texture = toTexture(THREE, made)
+  texture.repeat.set(1 / ATLAS, 1 / rows)
+  return texture
+}
+export const facadeAtlasTexture = (THREE) => atlasTexture(THREE, facadeAtlas())
+export const towerAtlasTexture = (THREE) => atlasTexture(THREE, towerAtlas())
+export const stoneAtlasTexture = (THREE) => atlasTexture(THREE, stoneAtlas())
+export const shopAtlasTexture = (THREE) => atlasTexture(THREE, shopAtlas(), 1)
+export const ATLAS_SIZE = ATLAS
+
 const once = { repeat: false }
 export const asphaltTexture = (THREE) => toTexture(THREE, asphalt())
 export const grassTexture = (THREE) => toTexture(THREE, grass())
 export const gravelTexture = (THREE) => toTexture(THREE, gravel())
 export const concreteTexture = (THREE) => toTexture(THREE, concrete())
+export const pavementTexture = (THREE) => toTexture(THREE, pavement())
 export const masonryTexture = (THREE) => toTexture(THREE, masonry())
 export const leafTexture = (THREE) => toTexture(THREE, leaves(), once)
 export const needleTexture = (THREE) => toTexture(THREE, needles(), once)
@@ -572,10 +1240,13 @@ export const waterTexture = (THREE) => toTexture(THREE, water())
 export const facadeTexture = (THREE) => toTexture(THREE, facade())
 export const shopTexture = (THREE) => toTexture(THREE, shop())
 export const towerTexture = (THREE) => toTexture(THREE, tower())
+export const barrierTexture = (THREE) => toTexture(THREE, barrier())
+export const stoneFacadeTexture = (THREE) => toTexture(THREE, stoneFacade())
+export const stoneShopTexture = (THREE) => toTexture(THREE, stoneShop())
 
 // Préparation au repos de ces dessins, tranche par tranche : le premier « Conduire » n'a plus à les peindre.
 export function* textureWarmUps() {
-  for (const make of [asphalt, grass, gravel, concrete, masonry, leaves, needles, fence, tyres, contact, facade, shop, tower, water]) {
+  for (const make of [asphalt, grass, gravel, concrete, masonry, leaves, needles, fence, tyres, contact, facade, shop, tower, water, barrier, stoneFacade, stoneShop, facadeAtlas, towerAtlas, stoneAtlas, shopAtlas, pavement]) {
     yield* make().steps
     yield
   }

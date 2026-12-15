@@ -582,3 +582,26 @@ Reçus par le bouton « Envoyer à Claude » (texte brut dans `design/retours/bo
 **Melbourne** : 1 **B** eucalyptus serrés et palmiers ; 2 **A** voûtes basses ; 3 **A** béton clair.
 
 **Non répondus** : Mexico (5.14), circuits restants (5.15), Silverstone, Suzuka, Spielberg, Zandvoort, Monaco v2 (4.1) : ne rien lancer sans retour.
+
+**Précisions de Dylan (2026-12-15, dans le chat)**
+- Rust « trop lisse » : il veut **plus de détail partout** (textures, matières, usure, détails de façade, sol, murs), pas un rendu fait par Rust. Rust reste le calcul du décor.
+- Rétrogradage : la touche « moteur Renault » = **V6 turbo Renault (2014 et après)**.
+- Las Vegas 1 : travailler d'après **photos et cartes** (OSM accepté), pas d'après une vidéo.
+- Points sans choix (Bakou 6 et 7, Spa 1 et 3, Interlagos 3 et 4) : **refaire d'après photos**, garder l'option la plus fidèle aux références, Dylan revoit ensuite.
+- Commits faits sur son accord, signés, non poussés : `5494326` (circuits), `54d37a4` (rust-moteur), `3e486bc` (son, branche orchestrateur).
+- Application des retours : ouvriers `claude -p` sans fenêtre, une copie `Projet-Front-r-<nom>` par chantier (branche `retours-<nom>`, depuis `5494326`), rapports dans `design/2026-12-15/retours/<nom>/RAPPORT.md`.
+- **Rétrogradage, choix final de Dylan (2026-12-15) : R** = coup de gaz A + touche V6 turbo Renault (sifflement qui retombe, petits claquements, aussi au lever de pied). Devient le seul son ; page `/choix-retrogradage` et variantes retirées (dossier orchestrateur).
+- **Plus de détail (2026-12-15)** : priorité de Dylan = **les immeubles et le sol** (avant tribunes, arbres, piste).
+
+**Fusions et matières (2026-12-15, après-midi)**
+- Fusionnés dans circuits (non commités) : ouvrier **commun** (murs béton + grillage + rouge et blanc à Singapour, Las Vegas, Bakou, Djeddah ; cadre `semiville` à Interlagos, Mexico, Miami ; écran LED de la Sphere ; façade pierre disponible mais activée nulle part ; halo des mâts et éclairage de piste, discret), et ouvrier **stands de Monaco** (variante A derrière `?stands=A` ; écran sur le toit du premier bloc de garages ; barrière, grillage et espace libre de 1,75 m devant le dos des garages, habillé). Rapports : `Projet-Front-r-commun/…/retours/commun/RAPPORT.md`, `Projet-Front-r-monaco-stands/…/retours/monaco-stands/RAPPORT.md`.
+- **Défaut corrigé à la fusion** : la barrière et le grillage des stands étaient dessinés à 1,2 m de l'axe de la piste, donc sur la piste (offsetPoint compte depuis l'axe, `dims` depuis le bord). Corrigé dans `components/drive-pit-back.js`, vérifié en capture (Monaco s 0).
+- Dylan veut que Claude code lui-même dans la session à partir de maintenant (plus d'ouvriers `claude -p`).
+- **Matières, immeubles et sol (priorité de Dylan)**, fait par Claude :
+  - façades des immeubles de ville en images de 4 × 4 travées toutes différentes (`facadeAtlas`, `towerAtlas`, `stoneAtlas`, `shopAtlas` dans `components/drive-textures.js`) : volets ouverts, rabattus ou absents, rideaux, balcons et pots de fleurs, climatiseurs, coulures sous les appuis, descentes d'eau ; stores baissés à des hauteurs différentes sur les tours ; quatre boutiques (porte voûtée, store rayé, café, devanture de bois), sans texte ni marque. Les vitres restent aux places de `PANES` (drive-night.js) : la nuit tombe toujours sur une vitre ;
+  - chaque immeuble décale le motif d'un nombre entier de travées (`shift` de `batch.box`) ;
+  - toits : climatiseurs, citernes sur pieds, antennes sur les terrasses ; cheminées sur les toits de tuiles ; stores de toile au-dessus des rez-de-chaussée (pas sur les tours) ;
+  - sol des villes : dalles de 0,8 × 0,6 m en quinconce, taches, chewing-gums, fissures, plaque d'égout (`pavement`) ; herbe avec plages jaunies, trèfle, terre et cailloux ;
+  - `breakTiling` (shader) : mélange de deux échelles de la texture et clarté modulée à grande échelle, sur le sol et le gravier, pour ne plus voir le motif revenir tous les 7 m.
+  - Vérifié : 446 tests, lint, build, captures Monaco, Singapour, Spa et Las Vegas (`design/2026-12-15/matieres/apres/`), console propre, durée d'image à Monaco identique avant et après (16,59 ms ; Chrome sans écran est plafonné à 60 images/s, donc seule une chute se verrait). **Non vérifié** : téléphone, GPU faible, Interlagos ; anciennes textures (`facadeTexture`, etc.) gardées pour le tunnel, les repères et les abords de Monaco, pas encore enrichies.
+- **Pages de choix supprimées (2026-12-15, demande de Dylan)** : celles déjà tranchées : `choix-1` (2026-12-06), `choix-piscine`, `choix-pubs-stands`, Monaco 2026-11-30 et 2026-12-01 (`choix-2`), et Singapour, Las Vegas, Bakou, Djeddah, Monza, Spa, Interlagos, Austin, Melbourne (dans circuits et dans leurs copies), 23 fichiers HTML. Captures et `design/retours/boite.log` gardés. Les liens correspondants du sommaire du matin sont morts. **Gardées** (en attente) : Casino, Blender, Sculta, Monaco v2, Silverstone, Suzuka, Spielberg, Zandvoort, sommaire du matin, nouveaux stands de Monaco (`Projet-Front-r-monaco-stands/design/2026-12-15/retours/monaco-stands/choix.html`).
