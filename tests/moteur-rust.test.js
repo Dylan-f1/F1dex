@@ -1,6 +1,6 @@
 // Parité du noyau Rust **tel qu'il est livré** (public/moteur/*.wasm + lib/moteur/*.js) avec buildCircuitTrack :
 // mêmes nombres de points, même sens, écart ≤ 1e-9 m (tolérance écrite dans docs/SPEC-MOTEUR.md, section 7), même
-// relief (calculé en JS des deux côtés), mêmes refus.
+// relief (calculé par Rust depuis la tranche 2), mêmes refus.
 
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
@@ -39,10 +39,14 @@ test('le noyau Rust donne le même tracé que le JS sur les 7 circuits des fixtu
       assert.ok(Math.abs(rs.bounds[field] - js.bounds[field]) <= TOLERANCE, `${name} : bounds.${field}`)
     }
     assert.ok(Math.abs(rs.origin.x - js.origin.x) <= TOLERANCE && Math.abs(rs.origin.z - js.origin.z) <= TOLERANCE)
-    // Le relief est recalculé en JS sur les abscisses venues de Rust : il doit suivre.
+    // Relief calculé par le noyau (tranche 2) : altitudes, pente, courbure verticale, bornes.
     assert.equal(rs.relief === null, js.relief === null, `${name} : relief présent des deux côtés`)
     if (js.relief) {
-      const worst = Math.max(...js.relief.heights.map((height, index) => Math.abs(height - rs.relief.heights[index])))
+      const worst = Math.max(
+        ...['heights', 'grade', 'bend'].flatMap((field) => js.relief[field].map((value, index) => Math.abs(value - rs.relief[field][index]))),
+        Math.abs(js.relief.min - rs.relief.min),
+        Math.abs(js.relief.max - rs.relief.max),
+      )
       assert.ok(worst <= TOLERANCE, `${name} : relief, écart ${worst}`)
     }
   }

@@ -217,7 +217,87 @@ Chaque étape est réversible et ne touche pas au jeu tant que Dylan ne dit pas 
 
 ## 6. Reprise
 
-### Reprendre ici (2026-12-14, soir : tranche 1 hybride)
+### Reprendre ici (nuit du 2026-12-14 au 15 : tranches suivantes, en autonomie)
+
+**Rien n'est commité après la tranche 1** : la signature GPG des commits demande la phrase de passe de Dylan
+(« gpg: signing failed: Timeout »), et le coordinateur a demandé de ne pas commiter ni contourner la signature. Le
+commit de la tranche 2 a été lancé puis annulé (aucun commit créé, index remis à zéro par `git reset` sans toucher aux
+fichiers). **À Dylan de commiter**, tranche par tranche, avec les listes ci-dessous.
+
+| Tranche | État | Commit |
+|---|---|---|
+| 1. Tracé | faite, vérifiée | `020d60a` (signé) |
+| 2. Relief en Rust + piste résidente | faite, vérifiée | à commiter |
+| 3. Noyaux voie des stands + équipements | faite, vérifiée | à commiter |
+| 4. Noyau de la grille du terrain | faite, vérifiée | à commiter |
+| 4 bis. Ville de Monaco (polygones du port et du tunnel, `nearLane`, `makeNearest`) | faite, vérifiée | à commiter |
+| 5. Physique de conduite | **pas commencée** (volontairement : trop grosse pour finir cette nuit, voir plus bas) | |
+
+**Fichiers par tranche** (les tranches 2 à 4 se recouvrent sur quelques fichiers : un seul commit « tranches 2 à 4 »
+est le plus simple ; sinon, dans cet ordre) :
+- **Tranche 2** : `engine/noyau/src/relief.rs` (nouveau), `engine/noyau/src/lib.rs` (relief dans `Trace`,
+  `PisteNoyau`), `lib/noyau.js` (nouveau, registre des noyaux), `lib/moteur-rust.js` (relief lu depuis Rust),
+  `engine/scripts/exporter-parite.mjs` et `engine/noyau/tests/parite.rs` + `engine/noyau/tests/reference/parite.json`
+  (parité du relief), `tests/moteur-rust.test.js` (pente, courbure verticale, bornes), `components/moteur-trace.js`
+  (branche le noyau).
+- **Tranche 3** : `engine/noyau/src/piste.rs` (nouveau : `offset_point`, `equipement_bloque`, `voie_bloquee`,
+  raccourci `plus_pres_que`), `lib/circuit-features.js` et `lib/pit-lane.js` (appel du noyau s'il est branché),
+  `tests/moteur-decor.test.js` (nouveau).
+- **Tranche 4** : `engine/noyau/src/piste.rs` (`grille_terrain`), `lib/terrain.js` (appel du noyau),
+  `tests/moteur-decor.test.js` (terrain comparé), `components/moteur-trace.js` (`bancDecor()`).
+- **Tranche 4 bis** : `engine/noyau/src/geometrie.rs` (nouveau : `Polygone`, `Zone`, `Voisins`),
+  `engine/noyau/src/lib.rs` (`PolygoneNoyau`, `ZoneNoyau`, `PisteNoyau.plus_proche`), `lib/noyau.js`
+  (`polygoneNoyau`, `zoneNoyau`), `lib/harbour.js` (`inPolygon`, `edgeDistance`), `lib/pit-lane.js` (`nearLane`
+  devient une fonction), `lib/circuit-scenery.js` (`makeNearest`), `tests/moteur-decor.test.js` (décor complet
+  `getScenery` et gradins `farBlocks` comparés en JSON), `components/moteur-trace.js` (contrôle du décor complet).
+- **Communs** : `lib/moteur/paddock_noyau.js` et `public/moteur/paddock_noyau_bg.wasm` (régénérés par
+  `npm run moteur`), `docs/SPEC-MOTEUR.md`, `docs/DECISIONS.md`, `docs/ETAT.md`.
+
+**Vérifié (tranches 2 à 4 bis)** : `cargo test --release` (7 tests unitaires + 2 de parité), `npm test` (318),
+`npx eslint`, `npm run build`. Parité **exacte** de la voie des stands, des équipements, de la grille du terrain, du
+décor complet (`getScenery`, ville comprise) et des gradins de Monaco sur les 7 circuits des fixtures + fictif
+(`tests/moteur-decor.test.js`), et **sur les 24 circuits dans Chrome** (`bancDecor().identique` vrai partout : voie,
+équipements, terrain, décor complet). Le test compare aussi les **autres appelants** des noyaux : trajectoire,
+glissières, arbres (`lib/scenery-layout.js`) et, sur une grille de 25 m autour de chaque circuit, `hitsScenery`,
+`nearPitLane`, `makeNearest`, `tunnel.covers`, et à Monaco `seaShare`, `farLand`, `clearance` : tout est identique.
+**Attention** : en `?moteur=rust`, les collisions avec l'eau du port et le tunnel (`hitsScenery` → `inPolygon`) passent
+par le WASM **pendant la conduite**, à chaque sous-pas : la physique elle-même n'est pas portée, mais ce chemin l'est
+déjà ; seule preuve en jeu à ce jour : les 5 s de roulage à Monaco (même vitesse que le JS). Captures à Monaco (`t4-*`, `t4bis-*`) : départ identique au pixel (`t4-`) ;
+`t4bis-monaco-depart-*` ne diffère que par le nombre de feux allumés (241 pixels, instant de capture) ;
+`t4bis-monaco-roulage-*` : 85 km/h en 3e dans les deux modes après 5 s plein gaz (images non comparables au pixel :
+la simulation dépend du moment exact de la capture, environ 440 000 pixels diffèrent). Console sans erreur ni
+avertissement en `?moteur=rust`.
+
+**Mesures du décor dans Chrome** (`bancDecor()`, piste neuve : voie + équipements + terrain + décor + abords, ms ;
+Chrome de Playwright sur ce PC, machine chargée, chiffres bruités) :
+- 23 circuits hors Monaco : **JS 323 à 872 ms → Rust 79 à 170 ms** (3,6 à 6,7 fois moins) ; ex. Suzuka 872 → 144,
+  Melbourne 808 → 151, Spa 769 → 170.
+- **Monaco : JS 1 646 à 2 022 ms → Rust 568 à 624 ms** (3 fois moins) sur 3 mesures ; au premier passage (moteur
+  froid) 3 847 → 2 633 avant la tranche 4 bis. Ce qui reste à Monaco : l'entourage (`abords`, 355 à 387 ms : carte
+  des distances et logique JS de la ville) et la grille du terrain (≈ 100 ms).
+- En Node (même V8), Monaco complet : 6,9 s → 1,2 s sur **une seule** mesure bruitée (d'autres passages du JS seul à Monaco : 4,9 à 5,5 s).
+- Clic « Conduire » mesuré par les tâches longues : 18 à 25 s dans **les deux** modes (rendu logiciel sans GPU de ce
+  Chrome : maillages et shaders dominent). Ce chiffre ne dit rien du téléphone ; le gain se lit avec `bancDecor()`.
+
+**Taille du `.wasm`** (après `wasm-opt -Oz`) : **69 255 o brut, 30 588 o gzip** (tranche 1 : 35 870 / 16 418).
+Chargement du noyau dans Chrome : 12 à 54 ms selon le cache.
+
+**Pourquoi la tranche 5 (physique) n'est pas commencée** : elle demande de porter `lib/car-physics.js`,
+`lib/car-drive.js`, `lib/pit-stop.js`, les pneus et les collisions avec le décor (grille des immeubles), avec un état
+gardé dans le WASM et un seul appel par image ; la parité se vérifie en rejouant les pilotes automatiques. C'est
+plusieurs heures de travail et un risque réel sur la conduite : pas à faire sans Dylan réveillé, et rien ne montre
+aujourd'hui que la physique coûte cher (à mesurer d'abord sur le téléphone).
+
+**Pour Dylan au réveil** :
+1. Commiter (signature GPG) : un commit « tranches 2 à 4 bis » avec les fichiers listés, ou par tranche.
+2. Sur le téléphone : `/garage?moteur=rust`, Monaco, console : `__moteurPaddock.bancDecor()` (JS contre Rust, et
+   `identique`), `__moteurPaddock.chargementMs`, `__moteurPaddock.banc(30)`. `bancDecor()` bloque la page plusieurs
+   secondes : le lancer **à l'arrêt** (pas en conduite), **2 ou 3 fois**, et lire le dernier résultat (au premier
+   appel, le chemin JS est froid et paraît plus lent qu'il n'est).
+3. Décider : Rust par défaut pour le décor (tranche 6 du plan) ou pas.
+
+
+### Tranche 1 (2026-12-14, soir)
 
 - **Copie de travail** : `C:/Users/Utilisateur/Nexa/B3/Projet-Front-rust` (worktree git, branche `rust-moteur`,
   partie de `af96d6c`). **Rien n'est commité.**
@@ -359,12 +439,15 @@ Cette décision remplace la recommandation C de la section 3 pour le jeu (l'outi
 
 ### Plan par tranches (chacune derrière `?moteur=rust`, jeu jouable à chaque fin de tranche)
 
+*Révisé dans la nuit du 2026-12-14 au 15 après profilage : on porte les **noyaux** qui prennent le temps (boucles en force brute) plutôt que des modules entiers ; les modules JS gardent leur logique et appellent le noyau s'il est branché. Même résultat au bit près, bien moins de code à porter, et le JS reste le défaut.*
+
 | Tranche | Module(s) | Pourquoi dans cet ordre | Vérification |
 |---|---|---|---|
 | **1 (porte go/no-go) — faite** | `lib/drive-track.js` : `buildCircuitTrack`, `buildDriveTrack` (le relief reste en JS) | pur, testé, appelé une fois par circuit dans un code déjà asynchrone (`CarViewer.jsx`) | parité 7 + fictif (`cargo test`), WASM livré (`npm test`), 24 circuits en direct dans Chrome, captures |
-| 2 | `lib/relief.js` (`buildRelief`) puis les requêtes du tracé (`closestOnTrack`, `pointAt`, `offsetLine`) | le relief finit l'objet piste ; les requêtes servent au décor et aux stands | mêmes tests de parité, plus les tests JS existants rejoués sur la piste Rust |
-| 3 | `lib/pit-lane.js` (géométrie de la voie des stands) | construit une fois par circuit, dépend des requêtes de la tranche 2 | parité sur les 7 circuits, test des stands de Monaco (`tests/pit-lane-monaco.test.js`) |
-| 4 | `lib/terrain.js`, `lib/city-layout.js`, `lib/circuit-scenery.js` (génération du décor) | le seul coût CPU notable mesuré (0,8 à 2,2 s en Node par ville, section 1) : c'est là qu'un gain est possible | parité des listes d'objets (positions, tailles), durée mesurée dans Chrome et sur le téléphone |
+| 2 — faite | `lib/relief.js` (`buildRelief`) + **piste résidente** dans le WASM (`PisteNoyau`, registre `lib/noyau.js`) | le relief finit l'objet piste ; la piste résidente porte les noyaux des tranches suivantes | parité du relief (`cargo test`, `npm test`) |
+| 3 — faite | **noyaux** de `lib/pit-lane.js` et `lib/circuit-features.js` (les boucles `blocked`, 40 à 75 % du temps) | mesuré : ces boucles en force brute dominent ; porter le module entier n'apporterait rien de plus | voie et équipements identiques (deepEqual) sur 7 + fictif, et 24 circuits dans Chrome |
+| 4 — faite | **grille du terrain** de `lib/terrain.js` (boucle des mailles) | l'autre gros poste mesuré (0,3 à 2,2 s en Node) | grille identique valeur par valeur ; décor 3 à 6 fois plus rapide dans Chrome hors Monaco |
+| 4 bis — faite | ville de Monaco : polygones du port et du tunnel (`lib/harbour.js`), `nearLane`, `makeNearest` | reste de Monaco (environ 1,4 s) | décor complet identique (JSON de `getScenery`, `farBlocks`) ; Monaco ≈ 3 fois plus rapide |
 | 5 | `lib/car-physics.js` + `lib/car-drive.js` (pas de simulation) | appelé 240 fois par seconde : il faut un état gardé côté WASM et un seul appel par image, sinon la frontière coûte plus que le calcul | rejouer les pilotes automatiques (`tests/pilot.js`) en JS et en Rust, mêmes temps au tour à la tolérance près |
 | 6 | Bascule : Rust par défaut, retrait du JS porté | après validation de Dylan sur téléphone | tous les tests rejoués contre le Rust |
 | 7 | Dessin en Rust (wgpu, options A ou B de la section 2) | plus tard, décision séparée | poids, chargement, image par seconde sur téléphone |

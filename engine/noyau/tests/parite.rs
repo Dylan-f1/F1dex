@@ -8,8 +8,10 @@
 // - nombres de points, d'abscisses et de courbures : **identiques** (un écart changerait tout le tracé) ;
 // - `clockwise` : identique ;
 // - positions, abscisses, longueur, pas, bornes, origine : écart absolu ≤ 1e-9 m ;
-// - courbure : écart absolu ≤ 1e-9 1/m.
+// - courbure : écart absolu ≤ 1e-9 1/m ;
+// - relief (altitudes, pente, courbure verticale, min, max) : écart absolu ≤ 1e-9.
 
+use paddock_noyau::relief::build_relief;
 use paddock_noyau::trace::{Point, Track, build_circuit_track, build_drive_track};
 use serde_json::Value;
 
@@ -35,7 +37,7 @@ fn ecart(nom: &str, champ: &str, obtenu: &[f64], attendu: &[f64]) -> f64 {
     obtenu.iter().zip(attendu).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max)
 }
 
-fn comparer(nom: &str, track: &Track, attendu: &Value) -> f64 {
+fn comparer(nom: &str, track: &Track, profil: &Value, attendu: &Value) -> f64 {
     let points: Vec<f64> = track.points.iter().flat_map(|p| [p.x, p.z]).collect();
     let b = track.bounds;
     let origin: Vec<f64> = track.origin.map(|o| vec![o.x, o.z]).unwrap_or_default();
@@ -49,7 +51,19 @@ fn comparer(nom: &str, track: &Track, attendu: &Value) -> f64 {
         (track.length - attendu["length"].as_f64().unwrap()).abs(),
         (track.spacing - attendu["spacing"].as_f64().unwrap()).abs(),
     ];
-    let pire = ecarts.into_iter().fold(0.0, f64::max);
+    let mut pire = ecarts.into_iter().fold(0.0, f64::max);
+    // Relief (tranche 2), calculé sur les abscisses de Rust.
+    let relief = if profil.is_null() { None } else { build_relief(&track.cumulative, track.length, track.points.len(), &nombres(profil)) };
+    match (&relief, &attendu["relief"]) {
+        (None, Value::Null) => {}
+        (Some(r), a) if !a.is_null() => {
+            for (champ, valeurs) in [("heights", &r.heights), ("grade", &r.grade), ("bend", &r.bend)] {
+                pire = pire.max(ecart(nom, champ, valeurs, &nombres(&a[champ])));
+            }
+            pire = pire.max(ecart(nom, "bornes", &[r.min, r.max], &nombres(&a["bornes"])));
+        }
+        _ => panic!("{nom} : relief présent d'un seul côté"),
+    }
     println!("{nom} : {} points, écart max {pire:e}", track.points.len());
     assert!(pire <= TOLERANCE, "{nom} : écart {pire:e} au-delà de {TOLERANCE:e}");
     pire
@@ -64,7 +78,7 @@ fn circuits_identiques_au_js() {
         let nom = cas["nom"].as_str().unwrap();
         let svg: Vec<[f64; 2]> = nombres(&cas["svg"]).chunks_exact(2).map(|p| [p[0], p[1]]).collect();
         let track = build_circuit_track(&svg).unwrap_or_else(|| panic!("{nom} : tracé refusé"));
-        comparer(nom, &track, &cas["attendu"]);
+        comparer(nom, &track, &cas["profil"], &cas["attendu"]);
     }
 }
 
@@ -74,5 +88,5 @@ fn fictif_identique_au_js() {
     let cas = &donnees["fictif"];
     let controle: Vec<Point> =
         nombres(&cas["controle"]).chunks_exact(2).map(|p| Point { x: p[0], z: p[1] }).collect();
-    comparer("fictif", &build_drive_track(&controle), &cas["attendu"]);
+    comparer("fictif", &build_drive_track(&controle), &cas["profil"], &cas["attendu"]);
 }

@@ -3,11 +3,20 @@
 //
 // Avec `?moteur=rust` :
 // - le WASM est chargé une fois, au premier circuit ; s'il échoue, avertissement et repli sur le JS (jamais de panne) ;
+// - les noyaux du décor (lib/noyau.js) sont branchés : équipements, voie des stands, terrain et ville de Monaco
+//   passent par le WASM ;
 // - chaque tracé est aussi construit en JS et comparé (contrôle de parité en direct), une ligne dans la console ;
-// - `window.__moteurPaddock` garde les mesures et offre `banc(n)` pour comparer les durées (docs/SPEC-MOTEUR.md, § 7).
+// - `window.__moteurPaddock` garde les mesures et offre `banc(n)` (tracé) et `bancDecor()` (voie, équipements,
+//   terrain, décor) pour comparer JS et Rust (docs/SPEC-MOTEUR.md, § 7).
 
 import { buildCircuitTrack } from '@/lib/car-drive'
 import { NOYAU_WASM_URL, buildCircuitTrackRust, ecartPistes } from '@/lib/moteur-rust'
+import { getFeatures, layoutFeatures } from '@/lib/circuit-features'
+import { getScenery } from '@/lib/circuit-scenery'
+import { getSurroundings } from '@/lib/monaco-surroundings'
+import { brancherNoyau } from '@/lib/noyau'
+import { getPitLane } from '@/lib/pit-lane'
+import { getTerrain } from '@/lib/terrain'
 
 let chargement = null
 
@@ -29,6 +38,8 @@ function chargerNoyau() {
     const debut = performance.now()
     const glue = await import('@/lib/moteur/paddock_noyau.js')
     await glue.default({ module_or_path: NOYAU_WASM_URL })
+    // Les noyaux du décor (équipements, voie des stands, terrain) passent aussi par le WASM.
+    brancherNoyau(glue)
     Object.assign(bilan(), { version: glue.version(), chargementMs: performance.now() - debut })
     return glue
   })()
@@ -72,6 +83,41 @@ export async function construirePiste(data, key) {
       temps.js.push(performance.now() - t)
     }
     return { circuit: key, n, rustMs: median(temps.rust), jsMs: median(temps.js) }
+  }
+  // Banc du décor : construit une piste neuve (donc sans cache) puis son décor, une fois en JS pur (noyau débranché),
+  // une fois avec le noyau. Durées en ms par étape, dans l'ordre où le jeu les demande.
+  etat.bancDecor = () => {
+    const etapes = [['voie', getPitLane], ['equipements', getFeatures], ['ancien', layoutFeatures], ['terrain', getTerrain], ['decor', getScenery], ['abords', getSurroundings]]
+    const resultats = []
+    const mesurer = () => {
+      const piste = buildCircuitTrack(data.points, options)
+      const temps = {}
+      const sorties = []
+      let total = 0
+      for (const [nom, fn] of etapes) {
+        const t = performance.now()
+        sorties.push(fn(piste))
+        temps[nom] = Math.round(performance.now() - t)
+        total += temps[nom]
+      }
+      resultats.push(sorties)
+      return { total, ...temps }
+    }
+    brancherNoyau(null)
+    try {
+      const js = mesurer()
+      brancherNoyau(noyau)
+      const rust = mesurer()
+      // Contrôle : voie, équipements, grille du terrain et décor complet (ville comprise) identiques ; les fonctions
+      // sont ignorées par JSON.
+      const empreinte = ([voie, equipements, ancien, terrain, decor]) =>
+        JSON.stringify([voie, equipements, ancien, terrain && { ...terrain, heights: Array.from(terrain.heights) }, decor], (_, v) =>
+          ArrayBuffer.isView(v) ? Array.from(v) : v,
+        )
+      return { circuit: key, js, rust, identique: empreinte(resultats[0]) === empreinte(resultats[1]) }
+    } finally {
+      brancherNoyau(noyau)
+    }
   }
   console.info(
     `[moteur] Rust ${etat.version} : circuit ${key}, ${mesure.points} points, ${rustMs.toFixed(2)} ms (JS ${jsMs.toFixed(2)} ms), écart max ${ecart.toExponential(1)} m`,
