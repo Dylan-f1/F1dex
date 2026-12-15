@@ -17,7 +17,7 @@ import { getPitLane, relOf } from '@/lib/pit-lane'
 import { PIT_RULES } from '@/lib/pit-stop'
 import { DEFAULT_COMPOUND, TYRE_MENU, compoundOr, tyreChoiceOpen, tyreKey } from '@/lib/tyres'
 import { ENGINE_SOUND, downshiftBlip, engineSound, pickSound, shiftOf, soundRevs } from '@/lib/engine-sound'
-import { blipLength, pickRetro } from '@/lib/downshift-sound'
+import { BLIP_LENGTH, createLiftDetector } from '@/lib/downshift-sound'
 import { pickPitch } from '@/lib/real-engine'
 import { guideLine } from '@/lib/racing-line'
 import { FICTIVE_RELIEF } from '@/lib/relief'
@@ -109,8 +109,8 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
   let assist = DEFAULT_ASSIST
   let race = { laps: null, compound: DEFAULT_COMPOUND } // `laps` : null en roulage libre
   let fitted = null // gomme affichée sur les roues
-  const retro = pickRetro(window.location.search) // variante du rétrogradage, en essai (?retro=A, B ou C)
-  const audio = createEngineAudio(pickSound(window.location.search), { pitch: pickPitch(window.location.search), retro })
+  const liftOff = createLiftDetector() // lever de pied : le turbo siffle en retombant
+  const audio = createEngineAudio(pickSound(window.location.search), { pitch: pickPitch(window.location.search) })
   let revs = ENGINE_SOUND.idleRpm // régime entendu
   let heardGear = 1 // rapport de l'image précédente, pour repérer les changements
   let downshiftAge = Infinity // s depuis le dernier rétrogradage
@@ -681,17 +681,18 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
       if (shifted) {
         audio.shift(shifted)
         if (shifted === 'down') {
-          blipCarry = downshiftBlip(downshiftAge, retro, blipCarry)
+          blipCarry = downshiftBlip(downshiftAge, blipCarry)
           downshiftAge = 0
         } else {
           downshiftAge = Infinity
           blipCarry = 0
         }
       }
-      const blip = downshiftBlip(downshiftAge, retro, blipCarry)
-      const downshifting = downshiftAge < blipLength(retro)
+      if (liftOff(input.throttle, state.speed, frameTime)) audio.shift('lift')
+      const blip = downshiftBlip(downshiftAge, blipCarry)
+      const downshifting = downshiftAge < BLIP_LENGTH
       downshiftAge += frameTime
-      audio.update(engineSound({ rpm: revs, throttle: input.throttle, speed: state.speed, shifting: state.shift > 0, downshifting, blip, retro }))
+      audio.update(engineSound({ rpm: revs, throttle: input.throttle, speed: state.speed, shifting: state.shift > 0, downshifting, blip }))
       const shake = bump(now)
       placeCarAndSun(shake, stop.lift)
       placeCamera(false, frameTime, shake)

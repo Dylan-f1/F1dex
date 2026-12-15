@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { RETRO_VARIANTS, blipLength } from '../lib/downshift-sound.js'
+import { BLIP_LENGTH, blipEffect } from '../lib/downshift-sound.js'
 import { DEFAULT_SOUND, ENGINE_SOUND, downshiftBlip, engineSound, pickSound, shiftOf, soundRevs } from '../lib/engine-sound.js'
 import { storedSwitch } from '../lib/stored-switch.js'
 
@@ -50,7 +50,7 @@ test('un rétrogradage donne un coup de gaz : plus fort, plus aigu et plus clair
   const coasting = sound({ rpm: 7800, throttle: 0 })
   const blip = sound({ rpm: 7800, throttle: 0, shifting: true, blip: 1 })
   assert.ok(blip.gain > 1.8 * coasting.gain, `${blip.gain} contre ${coasting.gain}`)
-  assert.equal(blip.rpm, 7800 + RETRO_VARIANTS.actuel.blip.overrev)
+  assert.equal(blip.rpm, 7800 + blipEffect(1).overrev)
   assert.ok(blip.frequency > 1.15 * coasting.frequency)
   assert.ok(blip.cutoff > coasting.cutoff + 2000)
 })
@@ -64,11 +64,11 @@ test('au tout premier instant d’un rétrogradage, le son ne baisse pas (coupur
 
 test('le coup de gaz est bref et retombe', () => {
   assert.equal(downshiftBlip(0), 0, 'il monte sans marche')
-  assert.equal(downshiftBlip(0.02), 1)
+  assert.equal(downshiftBlip(0.04), 1, 'plateau entre 0,03 et 0,055 s')
   assert.ok(downshiftBlip(0.1) > 0 && downshiftBlip(0.1) < 1)
-  assert.equal(downshiftBlip(blipLength('actuel')), 0)
+  assert.equal(downshiftBlip(BLIP_LENGTH), 0)
   assert.equal(downshiftBlip(Infinity), 0)
-  assert.ok(blipLength('actuel') < 0.25, 'deux rétrogradages de suite restent distincts')
+  assert.ok(BLIP_LENGTH < 0.25, 'deux rétrogradages de suite restent distincts')
 })
 
 test('seul un changement d’un rapport en roulant s’entend', () => {

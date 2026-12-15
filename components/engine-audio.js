@@ -3,7 +3,7 @@
 // reste muet sans erreur. Les valeurs jouées viennent de lib/engine-sound.js, les boucles de lib/engine-loop.js.
 
 import { engineLoops, loopWeights } from '@/lib/engine-loop'
-import { DEFAULT_RETRO, shiftNoise } from '@/lib/downshift-sound'
+import { shiftNoise } from '@/lib/downshift-sound'
 import { DEFAULT_SOUND, ENGINE_SOUND, engineSound } from '@/lib/engine-sound'
 import { REAL_LOOPS, REAL_PITCH, realRate, realWeights } from '@/lib/real-engine'
 
@@ -25,12 +25,11 @@ const START_DELAY = 0.02 // s : les boucles partent ensemble, à un instant enco
 const HANDOVER = 0.15 // s : constante de temps du passage du son synthétisé au vrai son (version 3)
 
 // Construit les sources dans `context` et les relie à `destination`. Utilisable avec un contexte hors ligne (tests).
-// `pitch` : hauteur d'ensemble des boucles réelles (version 3, voir lib/real-engine.js) ; `retro` : variante du
-// rétrogradage (lib/downshift-sound.js).
+// `pitch` : hauteur d'ensemble des boucles réelles (version 3, voir lib/real-engine.js).
 export function createEngineVoice(
   context,
   destination,
-  { version = DEFAULT_SOUND, pitch = REAL_PITCH.default, retro = DEFAULT_RETRO } = {},
+  { version = DEFAULT_SOUND, pitch = REAL_PITCH.default } = {},
 ) {
   const sources = []
   const start = (node, when) => {
@@ -123,12 +122,12 @@ export function createEngineVoice(
   hiss.connect(filterNode('bandpass', 600, 0.6, windGain))
   start(hiss)
 
-  // Tirages des bruits de changement de rapport (5 à 15 ms de calcul chacun) : préparés un par un en tâche de fond dès
+  // Tirages des bruits de changement de rapport et de lever de pied (5 à 15 ms de calcul chacun) : préparés un par un en tâche de fond dès
   // la création, pour ne pas faire sauter une image au premier passage de rapport ; calculé sur place s'il manque.
-  const shiftBuffers = { up: [], down: [] }
+  const shiftBuffers = { up: [], down: [], lift: [] }
   let shiftTake = 0
   function makeShiftBuffer(kind, take) {
-    const samples = shiftNoise(kind, retro, context.sampleRate, take)
+    const samples = shiftNoise(kind, context.sampleRate, take)
     let buffer = null
     if (samples) {
       buffer = context.createBuffer(1, samples.length, context.sampleRate)
@@ -142,7 +141,7 @@ export function createEngineVoice(
     const ready = shiftBuffers[kind][shiftTake]
     return ready === undefined ? makeShiftBuffer(kind, shiftTake) : ready
   }
-  const pending = ['up', 'down'].flatMap((kind) => Array.from({ length: SHIFT_TAKES }, (_, take) => [kind, take]))
+  const pending = ['up', 'down', 'lift'].flatMap((kind) => Array.from({ length: SHIFT_TAKES }, (_, take) => [kind, take]))
   let prepareTimer = 0
   function prepareNext() {
     const next = pending.shift()
@@ -193,7 +192,7 @@ export function createEngineVoice(
       glide(whineGain.gain, values.whineGain, time)
       glide(windGain.gain, values.windGain, time)
     },
-    // `kind` : 'up' ou 'down'.
+    // `kind` : 'up', 'down' ou 'lift' (lever de pied).
     // Rien n'est coupé ni remis à zéro : un nouveau bruit s'ajoute à celui qui finit peut-être encore.
     shift(kind, time = context.currentTime) {
       const buffer = shiftBuffer(kind)
@@ -216,7 +215,7 @@ export function createEngineVoice(
 const fetchRealLoops = () =>
   Promise.all(REAL_LOOPS.map(({ url }) => fetch(url).then((response) => (response.ok ? response.arrayBuffer() : Promise.reject(new Error(url))))))
 
-export function createEngineAudio(version = DEFAULT_SOUND, { pitch = REAL_PITCH.default, retro = DEFAULT_RETRO } = {}) {
+export function createEngineAudio(version = DEFAULT_SOUND, { pitch = REAL_PITCH.default } = {}) {
   const realBytes = version === '3' ? fetchRealLoops() : null
   realBytes?.catch(() => {})
   let context = null
@@ -252,7 +251,7 @@ export function createEngineAudio(version = DEFAULT_SOUND, { pitch = REAL_PITCH.
       const limiter = context.createDynamicsCompressor()
       master.connect(limiter)
       limiter.connect(context.destination)
-      voice = createEngineVoice(context, master, { version, pitch, retro })
+      voice = createEngineVoice(context, master, { version, pitch })
       voice.apply(engineSound({ rpm: ENGINE_SOUND.idleRpm, throttle: 0, speed: 0 }))
       const opened = context
       realBytes
