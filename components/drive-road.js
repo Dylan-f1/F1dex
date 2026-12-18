@@ -8,6 +8,7 @@ import { offsetPoint, pointAt } from '@/lib/drive-track'
 import { trackLight } from '@/lib/night'
 import { gradeAt, heightAt } from '@/lib/relief'
 import { FENCE_SETBACK, TYRE_STACK, barrierLayout, racingLine } from '@/lib/scenery-layout'
+import { deckOn, fillSpan, gravelDrawn, kerbDrawn } from '@/lib/road-edge'
 import { getTerrain, pavedEdge, skirtFoot } from '@/lib/terrain'
 import { v2 } from '@/lib/monaco-v2'
 import { getTunnel } from '@/lib/tunnel'
@@ -266,7 +267,7 @@ export function buildRoad(THREE, road, resources, around = null) {
       count,
       columns: 2,
       material: gravelMaterial,
-      include: both((i) => features.gravel[side][wrap(i)] > 0),
+      include: (i) => gravelDrawn(road, side, wrap(i)),
       vertex(index, column) {
         const i = wrap(index)
         const offset = column ? half + KERB_WIDTH + features.gravel[side][i] : half
@@ -277,18 +278,39 @@ export function buildRoad(THREE, road, resources, around = null) {
 
     // Dalle entre le bord revêtu (piste, vibreur ou gravier) et la glissière, au niveau de la piste : sans elle, un fossé
     // s'ouvre là où le sol est plus bas (Monaco : 3 à 4 m par endroits, avec le vide visible entre l'asphalte et le mur). Hors ville, seulement où le sol est plus bas que la piste.
+    // Règles dans lib/road-edge.js (`deckOn`).
     const deckColour = colour(street ? '#bdb9b0' : '#9b9d99')
     band(THREE, group, resources, {
       count,
       columns: 2,
       material: deckMaterial,
-      include: both((i) => walled(i) && wallAt(i) - pavedEdge(road, wrap(i), side) > 0.05 && (street || drop[wrap(i)] < -0.2)),
+      include: (i) => deckOn(road, side, wrap(i)),
       vertex(index, column) {
         const i = wrap(index)
         const spot = offsetPoint(road, i, sign * (column ? wallAt(i) : pavedEdge(road, i, side)))
         return { x: spot.x, y: level(i) + 0.012, z: spot.z, u: spot.x / 3, v: spot.z / 3, colour: deckColour }
       },
     })
+
+    // Triangle de raccord aux bouts d'un vibreur ou d'un gravier (2026-12-17, « des trous au niveau des vibreurs ») : sur le
+    // premier et le dernier segment, le vibreur n'est pas dessiné mais `pavedEdge` le compte, et la dalle laissait un
+    // triangle ouvert entre l'asphalte et sa diagonale. Même matière et même hauteur que la dalle (ou que le gravier).
+    const fills = road.points.map((_, i) => fillSpan(road, side, i))
+    for (const gravelFill of [false, true]) {
+      band(THREE, group, resources, {
+        count,
+        columns: 2,
+        material: gravelFill ? gravelMaterial : deckMaterial,
+        flat: true,
+        include: (i) => fills[wrap(i)] !== null && fills[wrap(i)].gravel === gravelFill,
+        vertex(index, column, segment) {
+          const fill = fills[wrap(segment)]
+          const at = index === segment ? 0 : 1
+          const spot = offsetPoint(road, wrap(index), sign * (column ? fill.to[at] : fill.from[at]))
+          return { x: spot.x, y: level(index) + 0.012, z: spot.z, u: spot.x / 3, v: spot.z / 3, colour: gravelFill ? white : deckColour }
+        },
+      })
+    }
 
     // Vibreur bombé : il monte vers l'extérieur puis retombe.
     const kerbProfile = [
@@ -301,7 +323,7 @@ export function buildRoad(THREE, road, resources, around = null) {
       columns: kerbProfile.length,
       material: kerbMaterial,
       flat: true,
-      include: both((i) => features.kerb[side][wrap(i)] > 0),
+      include: (i) => kerbDrawn(road, side, wrap(i)),
       vertex(index, column, segment) {
         const [across, height] = kerbProfile[column]
         const spot = offsetPoint(road, wrap(index), sign * (half + across))
