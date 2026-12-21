@@ -96,12 +96,15 @@ function browserStorage() {
   }
 }
 
-export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, rig, wheels, showroom, onHud, onExit }) {
+export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, rig, wheels, showroom, onHud, onEscape }) {
   const fictive = buildDriveTrack({ relief: FICTIVE_RELIEF })
   let road = fictive
   let visuals = null // { group, resources } : la piste affichée, libérée quand on change de circuit
   let state = createDriveState(road)
   let active = false
+  // Pause (lib/pause.js) : un seul drapeau. Figé, la boucle n'avance plus (ni la voiture, ni le chrono, ni le son).
+  let frozen = false
+  let hidden = false // boucle d'affichage arrêtée (onglet caché, scène hors écran)
   let disposed = false
   let lastTime = null
   let lastHud = 0
@@ -380,9 +383,13 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
     heldPick = null
   }
 
+  const syncAudioPause = () => audio.setPaused(hidden || frozen)
+
   function onKeyDown(event) {
     if (event.metaKey || event.ctrlKey || event.altKey) return
-    // La touche qui vient de servir au choix (ou à fermer le choix) est ignorée tant qu'elle reste enfoncée : Échap répété quitterait.
+    // En pause, les touches sont à l'interface (menu) : rien n'arrive à la voiture.
+    if (frozen) return
+    // La touche qui vient de servir au choix (ou à fermer le choix) est ignorée tant qu'elle reste enfoncée : Échap répété ouvrirait puis refermerait la pause.
     if (event.code === heldPick) {
       event.preventDefault()
       return
@@ -396,8 +403,9 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
       return
     }
     if (event.code === 'Escape') {
+      // Échap ouvre le menu de pause (c'est l'interface qui décide : voir components/CarViewer.jsx).
       event.preventDefault()
-      onExit()
+      onEscape()
       return
     }
     if (event.code === 'KeyR') {
@@ -668,6 +676,8 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
     stop() {
       if (!active) return
       active = false
+      frozen = false // la session s'arrête : plus de pause
+      syncAudioPause()
       listen(false)
       releaseInputs()
       audio.stop()
@@ -693,6 +703,10 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
     },
     // Appelé à chaque image tant que la conduite est active.
     update(now) {
+      if (frozen) {
+        lastTime = null // à la reprise, la première image compte pour zéro seconde
+        return
+      }
       const dt = lastTime === null ? 0 : (now - lastTime) / 1000
       lastTime = now
       const input = currentInput()
@@ -731,7 +745,17 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
       if (visuals) visuals.guide.mesh.visible = showLine
     },
     // La boucle d'affichage s'arrête (onglet caché, scène hors écran) : le moteur se tait avec elle.
-    setPaused: audio.setPaused,
+    setPaused(next) {
+      hidden = next
+      syncAudioPause()
+    },
+    // Pause du jeu (menu ouvert, si la règle de lib/pause.js le demande) : voiture, chrono et son s'arrêtent.
+    setFrozen(next) {
+      if (next === frozen) return
+      frozen = next
+      if (next) releaseInputs()
+      syncAudioPause()
+    },
     dispose() {
       disposed = true
       if (active) listen(false)

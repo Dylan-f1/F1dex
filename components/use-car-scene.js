@@ -124,7 +124,7 @@ function createScene({
   onStatus,
   onSource,
   onHud,
-  onDriveExit,
+  onPauseKey,
 }) {
   let renderer
   try {
@@ -377,11 +377,7 @@ ${LIVERY_FRAGMENT_GLSL}`)
     wheels,
     showroom,
     onHud,
-    onExit: () => {
-      drive.stop()
-      resize() // retour au champ de vision du showroom, comme stopDriving (Échap ne passait pas par là)
-      onDriveExit()
-    },
+    onEscape: onPauseKey,
   })
 
   drive.setTeam(current.livery)
@@ -468,6 +464,7 @@ ${LIVERY_FRAGMENT_GLSL}`)
     setSound: drive.setSound,
     setLine: drive.setLine,
     setRace: drive.setRace,
+    setFrozen: drive.setFrozen,
     restartDriving: drive.restart,
     setNextTyre: drive.setNextTyre,
     toggleTyreMenu: drive.toggleTyreMenu,
@@ -493,9 +490,14 @@ ${LIVERY_FRAGMENT_GLSL}`)
 
 // Monte la scène three.js dans le conteneur renvoyé (ref) et expose des commandes. three.js est chargé
 // à la demande : la page garage seule paie son poids, pas le reste du site.
-export function useCarScene({ livery, team, autoRotate, road, assist, sound, line, race }) {
+// `onPauseKey` : Échap pendant la conduite (le menu de pause est dans l'interface, pas dans la scène).
+export function useCarScene({ livery, team, autoRotate, road, assist, sound, line, race, onPauseKey }) {
   const containerRef = useRef(null)
   const sceneRef = useRef(null)
+  const onPauseKeyRef = useRef(onPauseKey)
+  useEffect(() => {
+    onPauseKeyRef.current = onPauseKey
+  })
   // Valeurs courantes lues au moment où la scène se monte (le chargement est asynchrone).
   const latest = useRef({ livery, team, autoRotate, road, assist, sound, line, race })
   const [status, setStatus] = useState('loading')
@@ -557,10 +559,7 @@ export function useCarScene({ livery, team, autoRotate, road, assist, sound, lin
           onStatus: setStatus,
           onSource: setSource,
           onHud: setHud,
-          onDriveExit: () => {
-            setDriving(false)
-            setHud(null)
-          },
+          onPauseKey: () => onPauseKeyRef.current?.(),
         })
       } catch {
         if (!cancelled) setStatus('unavailable')
@@ -594,6 +593,7 @@ export function useCarScene({ livery, team, autoRotate, road, assist, sound, lin
     setNextTyre: (compound) => sceneRef.current?.setNextTyre(compound),
     toggleTyreMenu: () => sceneRef.current?.toggleTyreMenu(),
     restartDriving: () => sceneRef.current?.restartDriving(),
+    setFrozen: (on) => sceneRef.current?.setFrozen(on),
     goToView: (position) => sceneRef.current?.goToView(position),
   }
 }

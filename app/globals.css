@@ -29,4 +29,17 @@
 
   --font-display: var(--font-saira-condensed), sans-serif;
   --font-text: var(--font-saira-semi), sans-serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, monospace;
+  --font-board: var(--font-barlow-condensed), sans-serif;
+
+  /* Points de suspension de l'attente : trois points qui s'allument l'un après l'autre (14 B). */
+  --animate-dot: dot 1.2s steps(1) infinite;
+  @keyframes dot {
+    0% {
+      opacity: 1;
+    }
+    33% {
+      opacity: 0.2;
+    }
+  }
 }

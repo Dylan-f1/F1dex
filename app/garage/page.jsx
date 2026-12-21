@@ -1,7 +1,6 @@
 import { Suspense } from 'react'
 import CarViewer from '@/components/CarViewer'
-import LowerThird from '@/components/LowerThird'
-import { SEASON_YEAR } from '@/lib/constants'
+import GarageHeader from '@/components/GarageHeader'
 import { getCalendar, getTeams } from '@/lib/openf1'
 
 export const metadata = {
@@ -13,18 +12,32 @@ const PAGE_PADDING = 'mx-auto max-w-[1380px] px-[clamp(12px,3vw,40px)] pb-[72px]
 
 export default function GaragePage() {
   return (
-    <main className={PAGE_PADDING}>
-      <LowerThird
-        compact
-        title="Garage"
-        headline={`Saison ${SEASON_YEAR}`}
-        details="Choisis une écurie et fais tourner sa monoplace."
-      />
+    <main id="contenu" tabIndex={-1} className={`${PAGE_PADDING} focus:outline-none`}>
+      {/* Sans les chiffres d'abord : ils viennent d'OpenF1 (ou de la copie de secours), sans bloquer la page. */}
+      <Suspense fallback={<GarageHeader />}>
+        <Header />
+      </Suspense>
       <Suspense fallback={<p className="mt-8 text-mute">Chargement des écuries…</p>}>
         <Viewer />
       </Suspense>
     </main>
   )
+}
+
+async function Header() {
+  let teams
+  let circuits
+  try {
+    teams = (await getTeams()).length
+  } catch {
+    // liste illisible : le chiffre n'est pas affiché
+  }
+  try {
+    circuits = (await getCalendar()).length
+  } catch {
+    // idem
+  }
+  return <GarageHeader teams={teams} circuits={circuits} />
 }
 
 async function Viewer() {

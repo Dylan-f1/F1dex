@@ -7,19 +7,20 @@ import { TYRES } from '@/lib/constants'
 import { countryNameFr } from '@/lib/format'
 import { liveryFor } from '@/lib/liveries'
 import { readLine, subscribeLine, writeLine } from '@/lib/line-preference'
+import { initialPause, isPaused, pauseStep, QUIT_SESSION } from '@/lib/pause'
 import { readSound, subscribeSound, writeSound } from '@/lib/sound-preference'
 import { COMPOUND_IDS, DEFAULT_COMPOUND } from '@/lib/tyres'
 import DriveHud from './DriveHud'
+import DriveHelp from './DriveHelp'
+import { FrameDisc, ICONS } from './FrameButtons'
+import PauseMenu from './PauseMenu'
+import TeamPicker from './TeamPicker'
+import { FOCUS, TOUCH } from './ui-classes'
+import { ErrorBoard, ErrorLine, LoadingBoard, WaitLine } from './Notice'
 import { useCarScene } from './use-car-scene'
 
 const NEUTRAL_TEAM = { name: 'Couleurs neutres', colour: '#9aa5b5', drivers: [] }
-const FOCUS = 'focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-fastest'
-// Au doigt : cibles d'au moins 44 px, pas de délai ni de voile gris, et un retour dès la pression.
-const TOUCH = 'touch-manipulation select-none [-webkit-tap-highlight-color:transparent] pointer-coarse:min-h-11'
 const BUTTON_CLASS = `border border-line bg-bg px-3 py-1.5 text-ink hover:border-mute active:border-ink active:bg-ink active:text-bg ${TOUCH} ${FOCUS} aria-pressed:border-ink aria-pressed:bg-ink aria-pressed:text-bg`
-// Sous deux colonnes : une rangée qui glisse au doigt, d'un bord à l'autre de l'écran, sans barre de défilement.
-const SCROLL_ROW =
-  'max-[1001px]:-mx-[clamp(12px,3vw,40px)] max-[1001px]:scroll-px-[clamp(12px,3vw,40px)] max-[1001px]:flex-nowrap max-[1001px]:overflow-x-auto max-[1001px]:overscroll-x-contain max-[1001px]:px-[clamp(12px,3vw,40px)] max-[1001px]:py-1.5 max-[1001px]:[scrollbar-width:none]'
 const SELECT_CLASS = `max-w-full min-w-0 border border-line bg-bg px-2 py-1.5 text-[15px] text-ink normal-case pointer-coarse:min-h-11 pointer-coarse:text-[16px] ${FOCUS}`
 
 // Requête média suivie par React : [abonnement, lecture, valeur supposée côté serveur].
@@ -44,9 +45,9 @@ const exitNativeFullscreen = () =>
   (document.exitFullscreen ?? document.webkitExitFullscreen)?.call(document)?.catch?.(() => {})
 
 const ASSIST_CHOICES = [
-  { id: 'high', label: 'Fortes (stable)', hint: 'Voiture très stable : peu de glisse, le tour reste facile. Elle pardonne les coups de volant brusques.' },
-  { id: 'normal', label: 'Normales', hint: 'Plus vive : elle exploite plus d’adhérence et peut glisser si on pousse, l’aide rattrape les petites erreurs.' },
-  { id: 'off', label: 'Aucune (sportif)', hint: 'Sans aide à la stabilité ni anti-patinage : on exploite le maximum d’adhérence, elle glisse dès qu’on dépasse la limite. Pour tester.' },
+  { id: 'high', short: 'Fortes', label: 'Fortes (stable)', hint: 'Voiture très stable : peu de glisse, le tour reste facile. Elle pardonne les coups de volant brusques.' },
+  { id: 'normal', short: 'Normales', label: 'Normales', hint: 'Plus vive : elle exploite plus d’adhérence et peut glisser si on pousse, l’aide rattrape les petites erreurs.' },
+  { id: 'off', short: 'Aucune', label: 'Aucune (sportif)', hint: 'Sans aide à la stabilité ni anti-patinage : on exploite le maximum d’adhérence, elle glisse dès qu’on dépasse la limite. Pour tester.' },
 ]
 
 // Longueur de la course en tours ; 0 : roulage libre, sans drapeau à damier.
@@ -57,6 +58,7 @@ const raceLabel = (count) => (count ? `${count} tours` : 'Roulage libre')
 export default function CarViewer({ teams, circuits = [] }) {
   const [teamName, setTeamName] = useState(teams[0]?.name)
   const [rotationChoice, setRotationChoice] = useState(null)
+  const [activeView, setActiveView] = useState(null) // dernière vue choisie à la main ; vide quand la rotation reprend
   const prefersReducedMotion = useSyncExternalStore(...REDUCED_MOTION)
   const isPhone = useSyncExternalStore(...PHONE)
   const [settingsOpen, setSettingsOpen] = useState(false) // téléphone et tablette : réglages de conduite repliés
@@ -118,6 +120,7 @@ export default function CarViewer({ teams, circuits = [] }) {
     toggleTyreMenu,
     setTouch,
     goToView,
+    setFrozen,
   } = useCarScene({
     livery,
     team,
@@ -127,9 +130,30 @@ export default function CarViewer({ teams, circuits = [] }) {
     sound: soundOn,
     line: lineOn,
     race,
+    onPauseKey: () => act({ type: 'escape' }),
   })
   const pseudoFullscreen = pseudo === 'manual' || (pseudo === 'drive' && driving)
   const isFullscreen = nativeFullscreen || pseudoFullscreen
+
+  // Pause (lib/pause.js) : `pause.paused` est le drapeau unique que lit le jeu, `pause.menu` l'écran de menu ouvert.
+  // Tout passe par `act` : une action entre, un nouvel état sort, et au plus un effet nommé (QUIT_SESSION).
+  const [pause, setPause] = useState(initialPause)
+  const pauseRef = useRef(pause)
+  const hudRef = useRef(hud)
+  useEffect(() => {
+    hudRef.current = hud
+  })
+  function act(action) {
+    const { state, effect } = pauseStep(pauseRef.current, action, { hud: hudRef.current })
+    pauseRef.current = state
+    setPause(state)
+    setFrozen(isPaused(state))
+    if (effect === QUIT_SESSION) quitSession()
+  }
+  // « Quitter la session » : en solo, c'est arrêter la conduite. Un jour à plusieurs, ce sera quitter la partie.
+  function quitSession() {
+    stopDriving()
+  }
 
   function pickCircuit(event) {
     const value = event.target.value
@@ -198,7 +222,7 @@ export default function CarViewer({ teams, circuits = [] }) {
     else await enterFullscreen('manual')
   }
 
-  // Conduite finie (bouton « Quitter » ou Échap) : on referme le plein écran qu'elle avait ouvert.
+  // Conduite finie (« Quitter » du tableau de bord ou du menu de pause) : on referme le plein écran qu'elle avait ouvert.
   useEffect(() => {
     if (driving || !autoFullscreenRef.current) return
     autoFullscreenRef.current = false
@@ -206,10 +230,12 @@ export default function CarViewer({ teams, circuits = [] }) {
   }, [driving])
 
   // Pendant la conduite : F pour (dé)passer en plein écran, V pour couper ou remettre le son, T pour la trajectoire.
-  // Échap quitte aussi le plein cadre (sans API).
+  // Échap ouvre la pause (menu fermé) ; hors conduite, il quitte le plein cadre (sans API).
   const toggleFullscreenRef = useRef(toggleFullscreen)
+  const actRef = useRef(act)
   useEffect(() => {
     toggleFullscreenRef.current = toggleFullscreen
+    actRef.current = act
   })
   useEffect(() => {
     function onKey(event) {
@@ -224,10 +250,22 @@ export default function CarViewer({ teams, circuits = [] }) {
       } else if (driving && event.key?.toLowerCase() === 't') {
         event.preventDefault()
         writeLine(!readLine())
-      } else if (event.code === 'Escape' && pseudoFullscreen) setPseudo(null)
+      } else if (driving && event.key?.toLowerCase() === 'p') {
+        // P : pause, en plus d'Échap (en plein écran du navigateur, Échap sert d'abord à en sortir).
+        event.preventDefault()
+        actRef.current({ type: 'toggle' })
+      } else if (event.code === 'Escape') {
+        if (driving && pauseRef.current.menu !== null) {
+          // Menu ouvert : Échap remonte d'un écran ou referme. La conduite ne voit pas la touche.
+          event.preventDefault()
+          event.stopImmediatePropagation()
+          actRef.current({ type: 'escape' })
+        } else if (!driving && pseudoFullscreen) setPseudo(null)
+        // Menu fermé en conduite : c'est la conduite qui reçoit Échap et ouvre le menu (voir `onPauseKey`).
+      }
     }
-    // Phase de capture : Échap quitte aussi la conduite, ce qui re-rend le composant et retirerait cet écouteur avant
-    // qu'il soit appelé s'il passait après celui de la conduite.
+    // Phase de capture : avec le menu ouvert, Échap doit être pris ici avant la conduite (qui ouvrirait le menu une
+    // seconde fois) ; la sortie de la conduite re-rend le composant et retirerait cet écouteur avant qu'il soit appelé.
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
   }, [driving, pseudoFullscreen])
@@ -244,11 +282,13 @@ export default function CarViewer({ teams, circuits = [] }) {
 
   function toggleDriving() {
     if (driving) {
-      stopDriving()
+      // Quitter pendant une course demande confirmation (menu de pause) ; hors course, on quitte tout de suite.
+      act({ type: 'quit' })
       return
     }
     // La rotation automatique n'a pas de sens au volant, et reprendrait au retour au showroom.
     setRotationChoice(false)
+    act({ type: 'reset' })
     startDriving()
     setPseudo((current) => (current === 'drive' ? null : current))
     if (isFullscreen) return
@@ -265,19 +305,32 @@ export default function CarViewer({ teams, circuits = [] }) {
   function pickView(view) {
     // Une vue choisie à la main arrête la rotation automatique : sinon elle l'emporterait aussitôt.
     setRotationChoice(false)
+    setActiveView(view.id)
     goToView(view.position)
+  }
+
+  function toggleRotation() {
+    // La rotation reprend : plus aucune vue n'est « la vue choisie ».
+    if (!autoRotate) setActiveView(null)
+    setRotationChoice(!autoRotate)
   }
 
   const assistChoice = ASSIST_CHOICES.find((choice) => choice.id === assist) ?? ASSIST_CHOICES[0]
   const driveDisabled = status !== 'ready' || (circuitLoading && !driving)
   // Pourquoi un tracé manque ou fait attendre le bouton « Conduire ».
-  const circuitNotice = [
-    circuits.length === 0 ? 'Circuits indisponibles pour le moment (calendrier injoignable) : seul le circuit fictif est proposé. ' : '',
-    circuitLoading ? 'Chargement du tracé… ' : circuitFailed ? 'Tracé indisponible pour le moment : on reste sur la piste précédente. ' : '',
-  ].join('')
+  const circuitNotice = (
+    <>
+      {circuits.length === 0 && <ErrorLine className="mt-1">Circuits indisponibles pour le moment (calendrier injoignable) : seul le circuit fictif est proposé.</ErrorLine>}
+      {circuitLoading ? (
+        <WaitLine className="mt-1">Chargement du tracé</WaitLine>
+      ) : (
+        circuitFailed && <ErrorLine className="mt-1">Tracé indisponible pour le moment : on reste sur la piste précédente.</ErrorLine>
+      )}
+    </>
+  )
 
   return (
-    <div className="mt-7 grid gap-6 compact:mt-3 min-[1001px]:grid-cols-[minmax(0,1fr)_340px]">
+    <div className="mt-7 compact:mt-3">
       <section aria-label="Visionneuse 3D" className="min-w-0">
         <div ref={frameRef} className={`overflow-hidden bg-track ${pseudoFullscreen ? 'fixed inset-0 z-50' : 'relative'}`}>
           <div
@@ -285,7 +338,7 @@ export default function CarViewer({ teams, circuits = [] }) {
             role="img"
             aria-label={
               driving
-                ? `Conduite de la monoplace ${team.name} sur ${activeCircuit ? `le circuit ${activeCircuit.name}` : 'une piste fictive'}. Flèches ou Z Q S D pour piloter, S, flèche du bas ou Espace pour freiner, H, M ou S pour choisir les pneus dans la voie des stands, V pour le son, T pour la trajectoire, Échap pour quitter.`
+                ? `Conduite de la monoplace ${team.name} sur ${activeCircuit ? `le circuit ${activeCircuit.name}` : 'une piste fictive'}. Flèches ou Z Q S D pour piloter, S, flèche du bas ou Espace pour freiner, H, M ou S pour choisir les pneus dans la voie des stands, V pour le son, T pour la trajectoire, P ou Échap pour la pause.`
                 : `Monoplace de F1 en 3D aux couleurs de ${team.name}. Glisser pour la faire tourner, molette pour s'approcher.`
             }
             // La scène ne dépasse jamais l'écran, et au garage elle laisse la place à la bande d'écuries (76 px).
@@ -299,18 +352,19 @@ export default function CarViewer({ teams, circuits = [] }) {
                   : 'h-[min(340px,calc(100svh-76px))] min-[700px]:h-[min(540px,calc(100svh-76px))]'
             }
           />
-          {status === 'loading' && <Message>Chargement de la voiture…</Message>}
+          <LoadingBoard status={status} loadingLabel="Chargement de la voiture" readyLabel="Voiture prête" />
           {status === 'unavailable' && (
             <Message>
-              Le rendu 3D n’est pas disponible sur cet appareil (WebGL est désactivé ou non pris en charge). Les
-              couleurs des écuries restent consultables dans la liste.
+              <ErrorBoard title="Rendu 3D indisponible">
+                WebGL est désactivé ou non pris en charge sur cet appareil. Le choix de l’écurie reste possible : ses couleurs et ses pilotes s’affichent dans le sélecteur.
+              </ErrorBoard>
             </Message>
           )}
           {driving && (
             <DriveHud
               hud={hud}
               onTouch={setTouch}
-              onQuit={stopDriving}
+              onQuit={() => act({ type: 'quit' })}
               onNextTyre={setNextTyre}
               onToggleTyres={toggleTyreMenu}
               onRestart={restartDriving}
@@ -318,70 +372,109 @@ export default function CarViewer({ teams, circuits = [] }) {
             />
           )}
           {(driving || isFullscreen) && (
-            // En colonne sur écran étroit, où il n'y a la place que d'un bouton en largeur entre les panneaux du tableau
-            // de bord ; en ligne ailleurs, pour ne pas descendre jusqu'aux feux de départ.
-            <div className="absolute top-3 left-1/2 flex -translate-x-1/2 flex-col gap-1.5 min-[640px]:flex-row">
-              <FrameButton
+            // Disques sur socle (choix 6 B). En colonne sur écran étroit, où il n'y a la place que d'un bouton en
+            // largeur entre les panneaux du tableau de bord ; en ligne ailleurs, pour ne pas descendre jusqu'aux feux.
+            <div className="absolute top-3 left-1/2 flex -translate-x-1/2 flex-col items-center gap-1.5 min-[640px]:flex-row min-[640px]:items-start">
+              <FrameDisc
                 label={isFullscreen ? 'Quitter le plein écran' : 'Passer en plein écran'}
                 pressed={isFullscreen}
                 onClick={toggleFullscreen}
-                icon={isFullscreen ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'}
+                icon={isFullscreen ? ICONS.fullscreenExit : ICONS.fullscreen}
+                keyLabel="F"
               />
               {driving && (
-                // L'icône (haut-parleur actif ou barré) suffit à dire l'état : pas d'inversion du bouton.
-                <FrameButton
-                  label="Son du moteur"
-                  pressed={soundOn}
-                  onClick={() => writeSound(!soundOn)}
-                  icon={`M4 9.5h3.5L13 5v14l-5.5-4.5H4z${soundOn ? 'M16.5 9a4.5 4.5 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11' : 'M16 9.5l5 5M21 9.5l-5 5'}`}
-                />
-              )}
-              {driving && (
-                // Deux flèches vers l'avant, violettes comme celles de la piste quand elles sont affichées.
-                <FrameButton
-                  label="Trajectoire"
-                  pressed={lineOn}
-                  onClick={() => writeLine(!lineOn)}
-                  className="aria-pressed:text-fastest"
-                  icon="M6 12l6-6 6 6M6 19l6-6 6 6"
-                />
+                <>
+                  <FrameDisc
+                    label="Son du moteur"
+                    pressed={soundOn}
+                    bar={!soundOn}
+                    onClick={() => writeSound(!soundOn)}
+                    icon={ICONS.sound + (soundOn ? ICONS.soundOn : ICONS.soundOff)}
+                    keyLabel="V"
+                  />
+                  {/* Deux flèches vers l'avant, violettes comme celles de la piste quand elles sont affichées. */}
+                  <FrameDisc label="Trajectoire" pressed={lineOn} onClick={() => writeLine(!lineOn)} icon={ICONS.line} keyLabel="T" iconClassName={lineOn ? 'text-fastest' : ''} />
+                  <FrameDisc label="Pause" onClick={() => act({ type: 'toggle' })} icon={ICONS.pause} keyLabel="P" />
+                </>
               )}
             </div>
           )}
+          {driving && pause.menu !== null && (
+            <PauseMenu
+              pause={pause}
+              onAct={act}
+              soundOn={soundOn}
+              onSound={() => writeSound(!soundOn)}
+              lineOn={lineOn}
+              onLine={() => writeLine(!lineOn)}
+              fullscreen={isFullscreen}
+              onFullscreen={toggleFullscreen}
+              assist={assist}
+              assistChoices={ASSIST_CHOICES}
+              onAssist={setAssist}
+              raceText={hud && hud.race.total > 0 ? `Tour ${hud.race.lap} sur ${hud.race.total}.` : ''}
+            />
+          )}
           {/* En conduite sur téléphone, le bandeau cède la place à la piste. */}
           <div
-            className={`pointer-events-none absolute bottom-4 left-0 max-w-full items-stretch ${driving && isPhone ? 'hidden' : 'flex'}`}
+            className={`pointer-events-none absolute bottom-4 left-0 max-w-full flex-col items-start ${driving && isPhone ? 'hidden' : 'flex'}`}
           >
             <span
-              className="relative z-10 -mr-[18px] bg-white py-1 pr-9 pl-4 font-display text-[clamp(22px,3.2vw,34px)] leading-none font-extrabold text-bg uppercase italic [clip-path:polygon(0_0,100%_0,calc(100%_-_18px)_100%,0_100%)]"
+              className="relative z-10 bg-white py-1 pr-9 pl-4 font-display text-[clamp(22px,3.2vw,34px)] leading-none font-extrabold text-bg uppercase italic [clip-path:polygon(0_0,100%_0,calc(100%_-_18px)_100%,0_100%)]"
               style={{ borderLeft: `10px solid ${team.colour}` }}
             >
               {team.name}
             </span>
             {team.drivers.length > 0 && (
-              <span className="flex items-center bg-panel py-1 pr-3 pl-7 font-display text-[18px] font-bold">
-                {team.drivers.map((driver) => driver.code).join(' ')}
+              // Une puce par pilote : numéro de course dans une case blanche inclinée, puis le code.
+              <span className="mt-[3px] flex gap-[3px]">
+                {team.drivers.map((driver) => (
+                  <span key={driver.code} className="flex h-[30px] items-stretch bg-panel/90 pr-3">
+                    {driver.number != null && (
+                      <span className="flex min-w-[34px] items-center justify-center bg-white pr-3 pl-2 font-display text-[17px] leading-none font-extrabold text-bg italic [clip-path:polygon(0_0,100%_0,calc(100%_-_8px)_100%,0_100%)]">
+                        {driver.number}
+                      </span>
+                    )}
+                    <span className="flex items-center pl-2 font-display text-[18px] leading-none font-bold">{driver.code}</span>
+                  </span>
+                ))}
               </span>
             )}
           </div>
         </div>
 
-        <TeamStrip teams={teams} selected={team.name} onSelect={setTeamName} />
+        <TeamPicker teams={teams} selected={team.name} onSelect={setTeamName} locked={driving} />
 
-        <div className={`mt-3 flex flex-wrap items-center gap-2 ${SCROLL_ROW}`} role="group" aria-label="Angle de caméra">
+        {/* Index souligné (livret) : la vue choisie est soulignée ; la zone cliquable fait 44 px au doigt. La rangée
+            passe à la ligne au lieu de glisser : le bouton de rotation reste toujours à l'écran (2026-12-18). */}
+        <div
+          className="mt-3 flex flex-wrap items-center gap-x-[18px] gap-y-0 font-mono text-[13px]"
+          role="group"
+          aria-label="Angle de caméra"
+        >
+          <span aria-hidden="true" className="shrink-0 text-[11px] tracking-[0.1em] text-mute uppercase">
+            Vue
+          </span>
           {CAMERA_VIEWS.map((view) => (
-            <button key={view.id} type="button" className={`${BUTTON_CLASS} shrink-0 text-[14px] disabled:opacity-40`} disabled={driving} onClick={() => pickView(view)}>
-              {view.label}
+            <button
+              key={view.id}
+              type="button"
+              aria-pressed={activeView === view.id}
+              disabled={driving}
+              onClick={() => pickView(view)}
+              className={`shrink-0 px-1.5 py-2.5 text-ink hover:text-white active:text-mute disabled:opacity-40 aria-pressed:font-semibold ${TOUCH} ${FOCUS}`}
+            >
+              <span className={activeView === view.id ? 'underline decoration-2 underline-offset-[5px]' : ''}>{view.label}</span>
             </button>
           ))}
           <button
             type="button"
-            className={`${BUTTON_CLASS} ml-auto shrink-0 text-[14px] disabled:opacity-40`}
+            className={`ml-auto shrink-0 border border-line px-2 py-1 hover:border-mute active:border-ink disabled:opacity-40 ${TOUCH} ${FOCUS}`}
             aria-pressed={autoRotate}
             disabled={driving}
-            onClick={() => setRotationChoice(!autoRotate)}
+            onClick={toggleRotation}
           >
-            Rotation automatique
+            <span aria-hidden="true">↻ </span>rotation : {autoRotate ? 'oui' : 'non'}
           </button>
         </div>
         <DriveButton
@@ -392,9 +485,9 @@ export default function CarViewer({ teams, circuits = [] }) {
           className="mt-2 h-14 w-full text-[22px] min-[1001px]:hidden"
         />
         {/* Hors du panneau repliable : la raison doit rester visible (et annoncée) près du bouton. */}
-        <p role="status" className={`text-[14px] text-mute min-[1001px]:hidden ${circuitNotice ? 'mt-2' : ''}`}>
+        <div role="status" className="mt-1 min-[1001px]:hidden">
           {circuitNotice}
-        </p>
+        </div>
         <button
           type="button"
           aria-expanded={settingsOpen}
@@ -468,7 +561,7 @@ export default function CarViewer({ teams, circuits = [] }) {
           </label>
           <DriveButton
             driving={driving}
-            quitLabel="Quitter (Échap)"
+            quitLabel="Quitter la conduite"
             disabled={driveDisabled}
             onClick={toggleDriving}
             className="px-4 py-1.5 text-[18px] max-[1001px]:hidden"
@@ -482,88 +575,24 @@ export default function CarViewer({ teams, circuits = [] }) {
           >
             Plein écran{driving ? ' (F)' : ''}
           </button>
-          <button type="button" className={`${BUTTON_CLASS} text-[14px]`} aria-pressed={soundOn} onClick={() => writeSound(!soundOn)}>
-            Son du moteur{driving ? ' (V)' : ''}
-          </button>
-          <button type="button" className={`${BUTTON_CLASS} text-[14px]`} aria-pressed={lineOn} onClick={() => writeLine(!lineOn)}>
-            Trajectoire{driving ? ' (T)' : ''}
-          </button>
-          <p role="status" className="basis-full text-[14px] text-mute">
-            <span className="max-[1001px]:hidden">{circuitNotice}</span>
-            {assistChoice.hint}
-          </p>
+          <div role="status" className="basis-full">
+            <div className="max-[1001px]:hidden">{circuitNotice}</div>
+            <p className="mt-1 text-[14px] text-mute">{assistChoice.hint}</p>
+          </div>
         </div>
-        <p className="mt-3 max-w-[70ch] text-[14px] text-mute max-[1001px]:max-w-[56ch]">
-          {driving
-            ? 'Flèches ou Z Q D pour piloter, flèche du bas ou Espace pour freiner (sur écran tactile : joystick à gauche pour tourner, frein et gaz à droite), R pour revenir sur la piste, F pour le plein écran, V pour le son, T pour afficher la trajectoire, des flèches devant la voiture qui rejoignent la bonne ligne (calculée d’après la forme du tracé, pas celle d’un vrai pilote ; elles n’indiquent pas les freinages et disparaissent dans la voie des stands), Échap pour quitter. Tour supprimé si les quatre roues sortent de la piste. Stands : prends la route d’entrée ; la vitesse est limitée à 80 km/h, la voiture s’arrête seule au box et change de pneus. Pour choisir la gomme du prochain arrêt, une fois entré dans la voie des stands et avant l’arrêt : H (dur), M (medium) ou S (tendre), ou touche le panneau des pneus (ailleurs, S freine). Le tendre accroche le plus et s’use le plus vite, le dur l’inverse ; l’usure est accélérée pour compter sur une course courte, et rouler dans l’herbe ou le gravier abîme les pneus bien plus vite. Vibreurs, gravier (il freine fort), murs de pneus (ils te remettent sur la piste), tribunes, voie et bâtiment des stands, panneaux de freinage et arbres sont placés d’après la forme du tracé, pas d’après le vrai circuit. Secteurs : trois tiers égaux du tour, pas les secteurs officiels. Départ approximatif. Relief : altitude mesurée par OpenF1 sur les vrais circuits, inventée sur le circuit fictif ; lissée et sans dévers. Son du moteur synthétisé (sur iPhone, le mode silencieux le coupe sans doute aussi). Le braquage des roues avant est amplifié à l’écran pour rester visible.'
-            : source === 'fallback'
+        {driving ? (
+          <DriveHelp />
+        ) : (
+          <p className="mt-3 max-w-[70ch] text-[14px] text-mute max-[1001px]:max-w-[56ch]">
+            {source === 'fallback'
               ? 'Le modèle 3D n’a pas pu être chargé : voici une monoplace stylisée construite en code, aux proportions d’une F1 de 2025. Ce n’est pas la reproduction d’une voiture précise.'
               : source === 'code'
                 ? 'Monoplace stylisée construite en code aux cotes d’une F1 (2022-2025), pas une voiture réelle. Couleurs approchées ; logos et noms sont des marques de leurs propriétaires (projet étudiant non officiel). Numéro : premier pilote de l’écurie.'
                 : 'Modèle 3D généré par IA à partir d’une image de F1 générique : ce n’est pas la reproduction d’une voiture précise. Les roues sont construites en code. Couleurs approchées ; logos et noms sont des marques de leurs propriétaires (projet étudiant non officiel). Numéro : premier pilote de l’écurie.'}
-        </p>
+          </p>
+        )}
       </section>
 
-      <aside aria-labelledby="teams-title" className="min-w-0 bg-panel px-4 pt-3 pb-4 max-[1001px]:hidden">
-        <h2 id="teams-title" className="font-display text-[26px] font-extrabold uppercase italic">
-          Écuries
-        </h2>
-        {teams.length === 0 ? (
-          <p className="mt-2 text-mute">Liste des écuries indisponible pour le moment : la voiture reste aux couleurs neutres.</p>
-        ) : (
-          <ul className="mt-2 flex flex-col gap-1">
-            {teams.map((candidate) => (
-              <li key={candidate.name}>
-                <button
-                  type="button"
-                  aria-pressed={candidate.name === team.name}
-                  onClick={() => setTeamName(candidate.name)}
-                  className={`flex w-full items-stretch bg-bg text-left hover:bg-line active:bg-line ${TOUCH} ${FOCUS} aria-pressed:bg-line`}
-                >
-                  <span className="w-1.5 shrink-0" style={{ backgroundColor: candidate.colour }} aria-hidden="true" />
-                  <span className="flex min-w-0 flex-1 flex-col px-3 py-2">
-                    <span className="font-display text-[20px] leading-tight font-bold">{candidate.name}</span>
-                    <span className="text-[14px] text-mute">
-                      {candidate.drivers.map((driver) => driver.lastName).join(', ')}
-                    </span>
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </aside>
-    </div>
-  )
-}
-
-// Téléphone et tablette : les écuries défilent sous la voiture, on la voit changer de couleurs en touchant.
-function TeamStrip({ teams, selected, onSelect }) {
-  if (teams.length === 0) {
-    return (
-      <p className="mt-2 text-[14px] text-mute min-[1001px]:hidden">
-        Liste des écuries indisponible pour le moment : la voiture reste aux couleurs neutres.
-      </p>
-    )
-  }
-  return (
-    <div role="group" aria-label="Écuries" className={`mt-1 flex gap-1.5 min-[1001px]:hidden ${SCROLL_ROW}`}>
-      {teams.map((candidate) => (
-        <button
-          key={candidate.name}
-          type="button"
-          aria-pressed={candidate.name === selected}
-          onClick={(event) => {
-            onSelect(candidate.name)
-            // Une écurie touchée au bord de l'écran est ramenée en entier (sans animation).
-            event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
-          }}
-          className={`flex min-h-12 shrink-0 items-stretch bg-panel active:bg-line ${TOUCH} ${FOCUS} aria-pressed:bg-ink aria-pressed:text-bg`}
-        >
-          <span className="w-1.5 shrink-0" style={{ backgroundColor: candidate.colour }} aria-hidden="true" />
-          <span className="flex items-center px-3 font-display text-[19px] font-bold whitespace-nowrap">{candidate.name}</span>
-        </button>
-      ))}
     </div>
   )
 }
@@ -582,27 +611,8 @@ function DriveButton({ driving, quitLabel, disabled, onClick, className }) {
   )
 }
 
-// Bouton-icône posé sur la scène 3D.
-function FrameButton({ label, pressed, onClick, icon, className = '' }) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      aria-pressed={pressed}
-      onClick={onClick}
-      className={`flex size-10 touch-manipulation items-center justify-center bg-panel/90 text-ink select-none [-webkit-tap-highlight-color:transparent] hover:bg-ink hover:text-bg active:bg-ink active:text-bg pointer-coarse:size-11 ${FOCUS} ${className}`}
-    >
-      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.2">
-        <path d={icon} />
-      </svg>
-    </button>
-  )
-}
-
 function Message({ children }) {
   return (
-    <p role="status" className="absolute inset-0 flex items-center justify-center px-6 text-center text-mute">
-      {children}
-    </p>
+    <div className="absolute inset-0 flex items-center justify-center px-6 text-center">{children}</div>
   )
 }
