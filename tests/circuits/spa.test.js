@@ -4,12 +4,14 @@
 // montée ; les bois bordent le Kemmel et Blanchimont sans pins génériques au milieu.
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { GRAVEL_WIDTH, KERB_WIDTH, WALL_GAP } from '../../lib/circuit-features.js'
 import { getScenery, makeNearest } from '../../lib/circuit-scenery.js'
 import { rectsOverlap } from '../../lib/city-layout.js'
 import spa from '../../lib/circuits/spa.js'
 import { nearPitLane } from '../../lib/pit-lane.js'
 import { heightAt } from '../../lib/relief.js'
+import { circuitOptions } from '../../lib/circuit-setting.js'
 import { loadCircuit, withDecor } from '../helpers/circuit.js'
 
 const corners = (rect) => [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([a, b]) => {
@@ -90,4 +92,24 @@ test('les bois bordent les deux côtés du Kemmel et Blanchimont, sans pins gén
     assert.equal(inside.length, 0, `${wood.id} : pins au milieu`)
   }
   assert.ok(road.length > 6900 && road.length < 7010)
+})
+
+// Choix de Dylan du 2026-12-15 (page de choix de Spa) figés : bois A, tribunes toutes couvertes B, stands F1 à grand auvent
+// B. Le dessin (components/circuits/spa.js) importe three et l'alias `@` : on lit ses constantes dans le texte.
+test('les choix de Dylan sont appliqués : bois A, tribunes B, stands B, sans essai ?spa=B', () => {
+  const source = readFileSync(new URL('../../components/circuits/spa.js', import.meta.url), 'utf8')
+  assert.match(source, /export const WOODS = 'A'/)
+  assert.match(source, /export const STAND_ROOFS = 'B'/)
+  assert.match(source, /export const PITS = 'B'/)
+  assert.doesNotMatch(source, /get\('spa'\)/, 'l’essai ?spa=B est retiré')
+})
+
+test('réglages communs proposés : vibreurs rouge et jaune, ciel couvert, seulement dans le décor dessiné', () => {
+  assert.deepEqual(spa.kerbs.length, 2)
+  assert.equal(spa.sky, 'couvert')
+  withDecor('spa', () => {
+    const options = circuitOptions(loadCircuit('spa'))
+    assert.equal(options.sky, 'couvert')
+    assert.equal(options.kerbs.length, 2)
+  })
 })

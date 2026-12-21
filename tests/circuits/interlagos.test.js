@@ -4,6 +4,7 @@
 // générique ne se pose ni sur un repère ni sur la rive du lac.
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { STREET_WALL } from '../../lib/circuit-features.js'
 import { getScenery, makeNearest } from '../../lib/circuit-scenery.js'
 import { rectsOverlap } from '../../lib/city-layout.js'
@@ -104,4 +105,18 @@ test('cadre semi-ville : aucun immeuble générique près de la piste, la ville 
   // plus près que sa propre limite (le lac est à moins de 620 m de la piste, donc hors de la zone des pâtés).
   const lake = { x: 338, z: 307 }
   assert.equal(blocks.filter((block) => Math.hypot(block.x - lake.x, block.z - lake.z) < 90).length, 0)
+})
+
+// Choix de Dylan du 2026-12-15 (page de choix d'Interlagos) figés : stands B (grand toit blanc mince), bois B (clairsemés,
+// palmiers), cadre semi-ville. Le dessin importe three et l'alias `@` : on lit ses constantes dans le texte.
+test('les choix de Dylan sont appliqués : stands B, bois B, sans essai ?interlagos=B', () => {
+  const source = readFileSync(new URL('../../components/circuits/interlagos.js', import.meta.url), 'utf8')
+  assert.match(source, /export const PITS = 'B'/)
+  assert.match(source, /export const WOODS = 'B'/)
+  assert.doesNotMatch(source, /get\('interlagos'\)/, 'l’essai ?interlagos=B est retiré')
+})
+
+test('réglages communs proposés : vibreurs jaune, bleu et vert, ciel couvert', () => {
+  assert.ok(interlagos.kerbs.length >= 2)
+  assert.equal(interlagos.sky, 'couvert')
 })
