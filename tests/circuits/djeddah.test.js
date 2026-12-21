@@ -60,9 +60,9 @@ function closestS(road, x, z) {
   return at
 }
 
-test('la variante par défaut est A ; ses repères sont ceux du circuit', () => {
-  assert.equal(VARIANT, 'A')
-  assert.deepEqual(circuit.landmarks.map((landmark) => landmark.id), landmarksOf('A').map((landmark) => landmark.id))
+test('la variante par défaut est B (choix de Dylan du 2026-12-15) ; ses repères sont ceux du circuit', () => {
+  assert.equal(VARIANT, 'B')
+  assert.deepEqual(circuit.landmarks.map((landmark) => landmark.id), landmarksOf('B').map((landmark) => landmark.id))
   assert.equal(circuit.live, false)
 })
 

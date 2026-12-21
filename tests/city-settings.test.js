@@ -12,6 +12,9 @@ import { buildTrack } from '../lib/track.js'
 const circuits = JSON.parse(readFileSync(new URL('./fixtures/circuits.json', import.meta.url), 'utf8'))
 const circuit = (name) => buildCircuitTrack(buildTrack(circuits[name]).points, { key: String(circuits[name].circuitKey), relief: RELIEF[String(circuits[name].circuitKey)] })
 const CITIES = { singapore: '61', lasvegas: '152', baku: '144', jeddah: '149' }
+// Immeubles génériques attendus au moins, par ville (300 par défaut). Djeddah : variante B choisie par Dylan le 2026-12-15
+// (corniche dégagée, terrains vagues) : 177 immeubles mesurés le 2026-12-16, contre plus de 300 en variante A.
+const MIN_BUILDINGS = { 149: 120 }
 
 // Valider un circuit, c'est l'ajouter à LIVE : simulé ici le temps d'un test, puis retiré.
 function whileLive(key, run) {
@@ -50,7 +53,7 @@ test('une fois validées, les villes ont des immeubles à leur hauteur, et leurs
       const { city, trees, landmarks } = getScenery(road)
       assert.equal(trees.length, 0, `${name} : pas d'arbres en ville`)
       const buildings = city.filter((building) => !building.landmark)
-      assert.ok(buildings.length > 300, `${name} : ${buildings.length} immeubles`)
+      assert.ok(buildings.length > (MIN_BUILDINGS[key] ?? 300), `${name} : ${buildings.length} immeubles`)
       assert.ok(buildings.every((building) => building.floors <= CITY_PALETTES[key].tallest), name)
       if (key === '152') {
         const sphere = landmarks.find((landmark) => landmark.kind === 'sphere')

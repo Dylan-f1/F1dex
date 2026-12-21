@@ -8,17 +8,16 @@
 
 import circuit from '@/lib/circuits/melbourne'
 
-// Choix de Dylan à faire (page de choix design/2026-12-15/vague3/melbourne/choix.html), un réglage par point, 'A' par
-// défaut. `?melbourne=B` dans l'adresse essaie les trois en B sans rien changer, à retirer après le choix.
-// 1. Arbres du parc. A : eucalyptus seuls, hauts et clairsemés, feuillage gris-vert, troncs pâles ; B : eucalyptus plus
-//    serrés, avec des palmiers des Canaries mêlés (l'onboard en montre le long de la piste, t 42, t 50).
-export const TREES = 'A'
-// 2. Toit du MSAC. A : une suite de voûtes basses en travers du bâtiment ; B : un toit plat clair qui déborde, bandeau vitré
+// Choix de Dylan (2026-12-15, `design/retours/boite.log`), un réglage par point. Le réglage d'essai `?melbourne=B`, qui
+// montrait tout en B, est retiré le 2026-12-16 : le choix est fait et il aurait montré des options refusées.
+// 1. Arbres du parc : B (choisi), eucalyptus plus serrés avec des palmiers des Canaries mêlés (l'onboard en montre le long
+//    de la piste, t 42, t 50) ; A : eucalyptus seuls, hauts et clairsemés, feuillage gris-vert, troncs pâles.
+export const TREES = 'B'
+// 2. Toit du MSAC : A (choisi), une suite de voûtes basses en travers du bâtiment ; B : un toit plat clair qui déborde, bandeau vitré
 //    continu dessous.
 export const MSAC_ROOF = 'A'
-// 3. Tours de St Kilda Road. A : béton clair, bandeaux de fenêtres ; B : murs-rideaux de verre sombre bleuté.
+// 3. Tours de St Kilda Road : A (choisi), béton clair, bandeaux de fenêtres ; B : murs-rideaux de verre sombre bleuté.
 export const TOWERS = 'A'
-const trial = () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('melbourne') === 'B'
 
 // Teintes : jugement de Claude (onboard 2025 regardé seulement, à confirmer par Dylan).
 const CONCRETE = '#b7b4ad'
@@ -43,10 +42,9 @@ const TOWER_B = ['#3a4a5c', '#33424f', '#465667']
 
 export default function builders(kit) {
   const { THREE, resources, batch, tone, footing, random, groundY, FOUNDATION } = kit
-  const all = trial()
-  const trees = all ? 'B' : TREES
-  const msacRoof = all ? 'B' : MSAC_ROOF
-  const towers = all ? 'B' : TOWERS
+  const trees = TREES
+  const msacRoof = MSAC_ROOF
+  const towers = TOWERS
   const specs = new Map(circuit.landmarks.map((spec) => [spec.id, spec]))
   const own = (geometry) => {
     resources.push(geometry)

@@ -5,7 +5,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { makeNearest, getScenery } from '../../lib/circuit-scenery.js'
 import { settingOf } from '../../lib/circuit-setting.js'
-import monza, { BANKINGS, BANKING } from '../../lib/circuits/monza.js'
+import monza, { BANKINGS, BANKING, BRIDGE } from '../../lib/circuits/monza.js'
 import { rectsOverlap } from '../../lib/city-layout.js'
 import { indexAt, offsetPoint } from '../../lib/drive-track.js'
 import { nearPitLane } from '../../lib/pit-lane.js'
@@ -37,11 +37,13 @@ test('hors essai, Monza garde le décor générique (pas `live`)', () => {
 
 test('chaque repère trouve sa place, au-delà du dégagement, hors de la voie des stands', () => {
   assert.deepEqual(Object.keys(byId).sort(), monza.landmarks.map((landmark) => landmark.id).sort())
-  for (const landmark of scenery.landmarks) {
+  // Le pont de l'anneau enjambe la piste (emprise `overhead`, rien de solide) : il est exempté, voir son test plus bas.
+  const solid = scenery.landmarks.filter((landmark) => !landmark.overhead)
+  for (const landmark of solid) {
     assert.equal(nearPitLane(road, landmark.x, landmark.z, 6), false, landmark.id)
     assert.ok(frontOf(landmark) > RUNOFF_EDGE - 2, `${landmark.id} : face à ${frontOf(landmark).toFixed(1)} m`)
   }
-  for (const a of scenery.landmarks) for (const b of scenery.landmarks) if (a !== b) assert.equal(rectsOverlap(a, b, 0), false, `${a.id} / ${b.id}`)
+  for (const a of solid) for (const b of solid) if (a !== b) assert.equal(rectsOverlap(a, b, 0), false, `${a.id} / ${b.id}`)
 })
 
 test('ligne droite : tribunes à gauche, bâtiment des stands à droite derrière le bâtiment générique', () => {
@@ -109,4 +111,24 @@ test('bois : des deux côtés, surtout dans les Lesmo et le Serraglio, sans arbr
   for (const wood of woods) assert.equal(scenery.trees.filter((tree) => inRect(wood, tree)).length, 0, wood.id)
   // Le long des tribunes de la ligne droite, pas de bois (OSM : aucune forêt de s 0 à 450 à gauche).
   assert.equal(woods.filter((wood) => wood.side === 'left' && wood.s < 450).length, 0)
+})
+
+test("pont de l'anneau (choix de Dylan 2026-12-15, point 4 B) : au-dessus de la piste du Serraglio, rien de solide", () => {
+  const bridge = byId['pont-anneau']
+  assert.ok(bridge, 'le pont est posé')
+  assert.equal(bridge.side, 'over')
+  assert.equal(bridge.overhead, true)
+  assert.ok(Math.abs(bridge.s - 3563) < 1, `s ${bridge.s}`)
+  // Il est bien sur l'axe de la piste (la voiture passe dessous) et en travers de l'anneau nord.
+  assert.ok(nearest(bridge.x, bridge.z, 50) < 3, "sur l'axe de la piste")
+  const crossing = arcPoints(BANKINGS.nord).reduce((best, point) => Math.min(best, nearest(point.x, point.z, 50)), Infinity)
+  assert.ok(crossing < 3, `l'anneau croise l'axe à ${crossing.toFixed(1)} m`)
+  // Les dalles posées au sol s'arrêtent avant le pont : le tablier couvre l'arc de BRIDGE.from à BRIDGE.to.
+  assert.ok(BRIDGE.from < BRIDGE.mid && BRIDGE.mid < BRIDGE.to && BRIDGE.clearance >= 7)
+  assert.ok(BANKINGS.nord.from < BRIDGE.from - BRIDGE.ramp && BRIDGE.to + BRIDGE.ramp < BANKINGS.nord.to, "rampes dans l'arc")
+  // Pas solide : ni arbre générique, ni repère solide dedans, et aucun arbre ni repère déplacé (empreinte relevée avant le pont).
+  assert.equal(scenery.trees.filter((tree) => inRect(bridge, tree)).length, 0)
+  const solidInside = scenery.landmarks.filter((other) => other !== bridge && inRect(bridge, other))
+  assert.equal(solidInside.length, 0, solidInside.map((other) => other.id).join(', '))
+  assert.equal(scenery.landmarks.length, monza.landmarks.length)
 })

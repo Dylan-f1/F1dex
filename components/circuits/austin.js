@@ -8,19 +8,19 @@
 
 import circuit from '@/lib/circuits/austin'
 
-// Choix de Dylan à faire (page de choix design/2026-12-15/vague3/austin/choix.html), un réglage par point, 'A' par
-// défaut. `?austin=B` dans l'adresse essaie tout en B sans rien changer (comme `?silverstone=B`), à retirer après le choix.
-// 1. Voile de la tour. A : 18 tubes fins serrés (le nombre réel) ; B : 9 tubes épais, plus lisibles de loin.
+// Choix de Dylan (2026-12-15, `design/retours/boite.log`), un réglage par point. Le réglage d'essai `?austin=B`, qui
+// montrait tout en B, est retiré le 2026-12-16 : le choix est fait et il aurait montré des options refusées.
+// 1. Voile de la tour : A (choisi), 18 tubes fins serrés (le nombre réel) ; B : 9 tubes épais, plus lisibles de loin.
 export const VEIL = 'A'
-// 2. Toit de la tribune principale. A : une rangée de voiles en pointe sur mâts ; B : une seule toile continue, plate.
+// 2. Toit de la tribune principale : A (choisi), une rangée de voiles en pointe sur mâts, une par travée ; B : une seule
+//    toile continue, plate.
 export const MAIN_ROOF = 'A'
-// 3. Tribunes des virages 12 et 15. A : couvertes d'un auvent blanc plat (onboard t 70) ; B : découvertes.
+// 3. Tribunes des virages 12 et 15 : A (choisi), couvertes d'un auvent blanc plat (onboard t 70) ; B : découvertes.
 export const TURN_ROOFS = 'A'
-// 4. Parkings. A : vides, marquage au sol seulement ; B : remplis aux deux tiers de voitures (jour de course).
-export const PARKING = 'A'
-// 5. Chênes. A : clairsemés, couronnes larges et basses (savane) ; B : bosquet serré.
-export const OAKS = 'A'
-const trial = () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('austin') === 'B'
+// 4. Parkings : B (choisi), remplis aux deux tiers de voitures (jour de course) ; A : vides, marquage au sol seulement.
+export const PARKING = 'B'
+// 5. Chênes : B (choisi), bosquet serré ; A : clairsemés, couronnes larges et basses (savane).
+export const OAKS = 'B'
 
 // Teintes : jugement de Claude (photos Commons et onboard lus seulement, à confirmer par Dylan).
 const RED = '#c8202f' // tubes du voile (« bright red », Wikipédia)
@@ -39,13 +39,11 @@ const CARS = ['#d8d8d4', '#2f3236', '#8c9196', '#6e2a2a', '#2e3f57', '#b9b2a2', 
 
 export default function builders(kit) {
   const { THREE, resources, batch, tone, footing, random, groundY, FOUNDATION } = kit
-  const all = trial()
-  const pick = (value) => (all ? 'B' : value)
-  const veil = pick(VEIL)
-  const mainRoof = pick(MAIN_ROOF)
-  const turnRoofs = pick(TURN_ROOFS)
-  const parking = pick(PARKING)
-  const oaks = pick(OAKS)
+  const veil = VEIL
+  const mainRoof = MAIN_ROOF
+  const turnRoofs = TURN_ROOFS
+  const parking = PARKING
+  const oaks = OAKS
   const own = (geometry) => {
     resources.push(geometry)
     return geometry
