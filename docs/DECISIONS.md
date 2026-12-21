@@ -620,3 +620,60 @@ Reçus par le bouton « Envoyer à Claude » (texte brut dans `design/retours/bo
 - Vérifié : 446 tests, lint, build, captures (Monaco, Spa en `?decor=spa`, Suzuka) avec console propre :
   `design/2026-12-15/tunnel-tribunes/`. Non vérifié : téléphone, fluidité mesurée. Non commité.
 - Photos de F1 pour Tripo (Commons, licences libres, crédits) : `design/references/f1-tripo/`.
+
+## 2026-12-15 — Ménage des copies de travail (accord de Dylan)
+
+- Supprimées (dossier et branche) : `Projet-Front-v1-{bakou,djeddah,las-vegas,singapour}`, `v2-{monza,spa}`,
+  `v3-{austin,commun,interlagos,melbourne}`, `r-{commun,djeddah,monza,austin-melbourne}`. Vérifié avant : leur travail
+  est dans `5494326` ou plus récent ici ; seules les retouches inachevées des ouvriers `r-djeddah`, `r-monza`,
+  `r-austin-melbourne` (1 à 4 fichiers, jamais testées) sont perdues, accepté par Dylan.
+- Gardées : `circuits` et `rust` (travail), `v3-mexico` et `v4-champs` (travail inachevé non fusionné),
+  `v2-silverstone`, `v2-suzuka`, `v3-spielberg`, `v3-zandvoort`, `monaco-v2`, `r-monaco-stands` (pages de choix sans
+  réponse : chaque copie part une fois le choix appliqué). Sauvegardes : en attente, voir l'état.
+
+## 2026-12-16 — Choix de Dylan et nuit d'ouvriers
+
+- **Stands de Monaco : « repère de la piste »** (réponse à une question posée depuis un état périmé : la variante repère de la piste est construite depuis le 2026-12-14 et la variante A existe derrière `?stands=A`, avec `Projet-Front-r-monaco-stands/design/2026-12-15/retours/monaco-stands/choix.html`, que Dylan n'a pas vue). On garde la variante repère de la piste par défaut ; A n'est pas supprimée tant que Dylan ne l'a pas regardée.
+- **Casino : option C** (Casino en code + horloge, balustrade et trois baies en code). Essai Sculta abandonné : retirer `?casino=` (`components/circuits/monaco.js`) et les `.glb` d'essai.
+- **Ordre** : stands, puis Casino C, puis pubs (stands et pubs B, C, D déjà construits).
+- **« Lance plein d'agents pour travailler cette nuit, sur le moteur graphique Rust et les modifs du design »** : cette demande remplace la consigne du 2026-12-15 (« plus d'ouvriers `claude -p` ») pour la nuit du 16 au 17. Ouvriers `claude -p` sans fenêtre, une copie neuve `Projet-Front-n-<nom>` (branche `nuit-<nom>`) par chantier, aucun commit, rapports dans `design/2026-12-16/nuit/<nom>/RAPPORT.md` de chaque copie. Fusion le matin avec Dylan.
+- Dépôt principal déplacé (`Nexa/B3/Projet-Front` → `Projet-Perso/SpeedtrackPaddock`) : les liens `.git` des copies étaient cassés, réparés par `git worktree repair` le 2026-12-16.
+
+## 2026-12-17 — Retours de Dylan sur la page de choix du garage (`choix-garage.html`, 16 points)
+
+Reçus par le bouton « Envoyer à Claude » de l'artefact (base `retours`, 22 h 35). Page faite par l'ouvrier `garage-choix` (`Projet-Front-n-garage-choix/design/2026-12-16/nuit/garage-choix/`). Familles : A habillage de retransmission TV, B signalétique de circuit, C livret imprimé.
+- 1 En-tête : **C** page de titre de livret, « mais le truc c'est qu'on devra choisir la saison » → l'en-tête doit porter un choix de saison (aujourd'hui « Saison 2025 » figé).
+- 2 Bandeau d'écurie : **A** nom + puces pilotes numérotées.
+- 3 Liste des écuries : aucun choix, « propose autre chose » → nouvelles options.
+- 4 Caméras : **C** index souligné.
+- 5 Panneau Conduite : **A** un menu (circuit), le reste en choix directs, « retravaille-le quand même, le choix n'est pas ouf » → A comme base, à retravailler et à remontrer.
+- 6 Plein écran, son, trajectoire : aucun choix, « j'aime bien la A et la B » → proposer un mélange de A (touche écrite) et B (disques).
+- 7 Vitesse et rapport : **C** cadran en arc.
+- 8 Chrono, écart, secteurs : **A** secteurs en barres, écart en pastille.
+- 9 Feux et drapeaux jaunes : **Actuel**.
+- 10 Panneau des pneus : **A** icône de pneu + segments.
+- 11 Gomme aux stands : **A** pneus ronds + touche.
+- 12 Arrivée : **B** damier plein cadre, « en tout noir je ne suis pas fan » → B moins noir, à remontrer.
+- 13 Commandes tactiles : aucun choix, « je suis hésitant » → garder l'actuel, reposer la question.
+- 14 Attente et erreurs : **B** feu de sortie des stands + panneau (rouge hors code des pneus : accepté par ce choix).
+- 15 Textes d'aide : **A** touches en capsules, « il deviendra un jeu, donc on aura une interface comme un jeu : Échap ouvrira un menu avec Quitter, Options et Reprendre » → menu de pause à concevoir (nouvelle fonction).
+- 16 Ambiance et animation : aucun choix → actuel.
+- Le mélange de familles (C pour 1, 4, 7 ; A pour 2, 5, 8, 10, 11, 15 ; B pour 12, 14) est voulu par Dylan ; la cohérence d'ensemble (polices, papier clair de C dans un site sombre) est à vérifier à l'application et à lui montrer.
+- Règle (2026-12-17) : chaque page de choix a un bouton « Envoyer à Claude » et des champs lisibles (blanc sur blanc signalé).
+
+## 2026-12-18 — Retours de Dylan sur le deuxième tour du garage
+
+Envoyés depuis la page de choix du tour 2 (artefact `8a0b4722-c0b1-4da8-973c-49dfed0babdf`), le 18/12/2026 à 09:27.
+
+- **1 — B** : saison dans un menu de couverture de l'en-tête. Le vrai choix de plusieurs saisons est un chantier à part, voir le rapport `garage-applique`.
+- **3 — C** : garages avec un sélecteur à flèches.
+- **5 — ?** : panneau Conduite pas tranché. Il reste à l'actuel (l'A du premier tour).
+- **6 — B** : plein écran, son et trajectoire en disques sur socle.
+- **12 — B** : arrivée en panneau inversé, mais **le carré blanc doit devenir une piste avec les drapeaux à damier**.
+- **13 — A** : pavés inclinés et graduation, même geste qu'aujourd'hui. Dylan veut « revoir pour faire mieux » plus tard.
+- **15 bis — B** : menu de pause Échap au centre, comme un menu de jeu : Reprendre, Options, Quitter.
+- **16 — ?** : cohérence d'ensemble pas tranchée.
+- **Vision** : « après on pourra lancer des sessions de jeu à plusieurs ». Le jeu doit pouvoir accueillir plus tard des parties à plusieurs. Conséquences à garder en tête :
+  - le menu de pause ne pourra pas figer une course partagée ;
+  - « Quitter » voudra dire quitter la session ;
+  - les menus doivent être pensés comme ceux d'un jeu (accueil, partie, options).
