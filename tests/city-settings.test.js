@@ -41,7 +41,7 @@ test('chaque ville de la tranche a son profil : couleurs, étages, style de faç
   for (const key of Object.values(CITIES)) {
     const profile = CITY_PALETTES[key]
     assert.ok(profile.walls.length >= 3 && profile.ground.lush && profile.ground.dry, key)
-    assert.ok(['tower', 'riviera'].includes(profile.style), key)
+    assert.ok(['tower', 'riviera', 'pierre'].includes(profile.style), key)
     assert.ok(profile.floors[0] < profile.floors[1] && profile.floors[1] <= profile.tallest, key)
   }
 })

@@ -4,6 +4,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import circuit, { FILLER, THEMED, THEMED_LANDMARKS } from '../../lib/circuits/las-vegas.js'
+import { circuitBySlug } from '../../lib/circuits/index.js'
 import { getScenery, makeNearest, pitBlocks } from '../../lib/circuit-scenery.js'
 import { rectsOverlap } from '../../lib/city-layout.js'
 import { nearPitLane } from '../../lib/pit-lane.js'
@@ -105,57 +106,65 @@ test('Las Vegas : le paddock est derrière le bâtiment des stands, sans le touc
   assert.ok(Math.hypot(paddock.x - 744, paddock.z - -426) < 30)
 })
 
-test('Las Vegas : la ville générique reste à la hauteur réglée et hors des emprises des repères', () => {
+test('Las Vegas : la ville générique est basse comme OSM (2 à 9 niveaux) et hors des emprises des repères', () => {
   const { city, landmarks, stands } = scene()
   const buildings = city.filter((building) => !building.landmark)
   assert.ok(buildings.length > 300, `${buildings.length} immeubles`)
-  const tallest = FILLER === 'bas' ? 16 : 40
-  assert.ok(buildings.every((building) => building.floors <= tallest))
+  assert.ok(buildings.every((building) => building.floors <= FILLER.tallest))
+  const floors = buildings.map((building) => building.floors).sort((a, b) => a - b)
+  const at = (share) => floors[Math.floor(share * (floors.length - 1))]
+  const mean = floors.reduce((sum, value) => sum + value, 0) / floors.length
+  // Relevé OSM (lib/circuits/las-vegas.js) : 10 % à 2, 25 % à 2,6, médiane 3, 75 % à 5, 90 % à 8,8, moyenne 4,3.
+  assert.ok(at(0.1) >= 1 && at(0.1) <= 2, `10 % à ${at(0.1)}`)
+  assert.ok(at(0.5) >= 3 && at(0.5) <= 4, `médiane ${at(0.5)}`)
+  assert.ok(at(0.75) >= 4 && at(0.75) <= 6, `75 % à ${at(0.75)}`)
+  assert.ok(at(0.9) >= 6 && at(0.9) <= 9, `90 % à ${at(0.9)}`)
+  assert.ok(mean > 3.5 && mean < 4.8, `moyenne ${mean.toFixed(2)} (OSM : 4,3)`)
   for (const landmark of landmarks) {
     assert.equal(buildings.filter((building) => rectsOverlap(building, landmark, 0)).length, 0, `${landmark.id} : un immeuble dedans`)
     assert.equal(stands.filter((stand) => rectsOverlap(stand, landmark, 0)).length, 0, `${landmark.id} : une tribune dedans`)
   }
 })
 
-test('Las Vegas : les tours ont leur hauteur réelle et un plan connu ; réglages par défaut', () => {
-  assert.equal(THEMED, false, 'repères à thème absents par défaut (choix de Dylan)')
-  assert.equal(FILLER, 'haut', 'profil validé par Dylan le 2026-12-09 (choix 1 de la page)')
+test('Las Vegas : les tours ont leur hauteur réelle et un plan connu ; les repères à thème sont construits (choix de Dylan)', () => {
+  assert.equal(THEMED, true, 'repères à thème construits (point 2 B, 2026-12-15)')
+  assert.deepEqual(FILLER.floors, [2, 3])
   const towers = circuit.landmarks.filter((landmark) => landmark.kind === 'tower')
-  assert.ok(towers.length >= 20)
+  assert.ok(towers.length >= 30, `${towers.length} tours`)
   for (const tower of towers) {
-    assert.ok(tower.height >= 60 && tower.height <= 200, `${tower.id} : ${tower.height} m`)
+    assert.ok(tower.height >= 50 && tower.height <= 200, `${tower.id} : ${tower.height} m`)
     assert.ok(['slab', 'y', 'u', 'curve'].includes(tower.plan), tower.id)
   }
   // La plus haute (OSM way 30424125, 196 m) et la Sphere (112 m) : ordre des hauteurs respecté.
   assert.equal(Math.max(...towers.map((tower) => tower.height)), 196)
+  for (const spec of THEMED_LANDMARKS) assert.ok(circuit.landmarks.includes(spec), `${spec.id} est dans les repères`)
 })
 
-test('Las Vegas, variante B (repères à thème) : chacun trouve sa place réelle sans rien déplacer d’autre', () => {
-  if (THEMED) return // déjà couverts par les tests ci-dessus
-  const before = scene().landmarks
-  circuit.landmarks.push(...THEMED_LANDMARKS)
-  try {
-    withDecor('las-vegas', () => {
-      const road = loadCircuit('las-vegas')
-      const { landmarks } = getScenery(road)
-      for (const spec of THEMED_LANDMARKS) {
-        const placed = landmarks.find((landmark) => landmark.id === spec.id)
-        assert.ok(placed, `${spec.id} posé`)
-        assert.equal(placed.side, spec.side, spec.id)
-        assert.ok(Math.abs(placed.s - spec.s) <= 50 && placed.length === spec.length, spec.id)
-      }
-      // Ajoutés en fin de liste : les autres repères ne bougent pas.
-      for (const landmark of before) {
-        const again = landmarks.find((entry) => entry.id === landmark.id)
-        assert.ok(Math.hypot(again.x - landmark.x, again.z - landmark.z) < 0.01, landmark.id)
-      }
-      // Réplique de la tour en treillis : OSM way 27831699, centre [479, 496] ; campanile : way 43875964, [-522, 438].
-      const lattice = landmarks.find((landmark) => landmark.id === 'tour-treillis')
-      assert.ok(Math.hypot(lattice.x - 479, lattice.z - 496) < 30)
-      const campanile = landmarks.find((landmark) => landmark.id === 'campanile')
-      assert.ok(Math.hypot(campanile.x - -522, campanile.z - 438) < 30)
-    })
-  } finally {
-    circuit.landmarks.splice(-THEMED_LANDMARKS.length)
+test('Las Vegas : réplique de la tour en treillis et campanile à leur place réelle (OSM)', () => {
+  const { landmarks } = scene()
+  // Réplique : OSM way 27831699, centre [479, 496] ; campanile : way 43875964, [-522, 438].
+  const lattice = landmarks.find((landmark) => landmark.id === 'tour-treillis')
+  assert.ok(Math.hypot(lattice.x - 479, lattice.z - 496) < 30)
+  const campanile = landmarks.find((landmark) => landmark.id === 'campanile')
+  assert.ok(Math.hypot(campanile.x - -522, campanile.z - 438) < 30)
+  assert.ok(landmarks.some((landmark) => landmark.id === 'grande-roue'))
+})
+
+test('Las Vegas : les tours ajoutées sont à moins de 50 m (abscisse) de leur centre OSM, reporté dans le repère du jeu', () => {
+  const { landmarks } = scene()
+  // Centres des contours OSM reportés dans le repère du jeu (similitude ajustée sur 11 bâtiments déjà placés).
+  const wanted = { 'veer-est': 5132, 'veer-ouest': 5127, 'strip-o-18-niveaux': 5334, 'strip-o-22-niveaux': 4159, 'strip-o-16-niveaux': 4279, 'strip-e-23-niveaux': 3867, 'strip-e-25-niveaux': 4579, 'koval-18-niveaux': 1935, 'koval-20-niveaux': 1810 }
+  for (const [id, s] of Object.entries(wanted)) {
+    const placed = landmarks.find((landmark) => landmark.id === id)
+    assert.ok(placed, `${id} posé`)
+    assert.ok(Math.abs(placed.s - s) <= 50, `${id} à s ${placed.s} au lieu de ${s}`)
+  }
+})
+
+test('Las Vegas : la Sphere n’existe qu’ici', () => {
+  assert.ok(circuit.landmarks.some((landmark) => landmark.kind === 'sphere'))
+  for (const other of ['singapour', 'bakou', 'djeddah', 'monaco', 'silverstone']) {
+    const entry = circuitBySlug(other)
+    assert.equal(entry.landmarks.some((landmark) => landmark.kind === 'sphere' || landmark.ball), false, other)
   }
 })

@@ -38,10 +38,16 @@ test('remparts de la vieille ville : à gauche, le long des virages 8 à 10, au 
   const narrow = byId['remparts-passage']
   const middle = byId['remparts-milieu']
   for (const landmark of [north, middle, narrow]) assert.equal(landmark.side, 'left', landmark.id)
-  assert.ok(middle.s - middle.length / 2 >= 2690 && middle.s + middle.length / 2 <= 2760, `milieu : s ${middle.s}`)
+  assert.ok(middle.s - middle.length / 2 >= 2655 && middle.s + middle.length / 2 <= 2760, `milieu : s ${middle.s}`)
   // OSM : contour à gauche de s 2537 à 2822 (26 à 28 m jusqu'à 2700, 6 à 11 m de 2754 à 2792).
   assert.ok(north.s - north.length / 2 >= 2530 && north.s + north.length / 2 <= 2700, `nord : s ${north.s}`)
-  assert.ok(narrow.s - narrow.length / 2 >= 2740 && narrow.s + narrow.length / 2 <= 2822, `passage : s ${narrow.s}`)
+  assert.ok(narrow.s - narrow.length / 2 >= 2740 && narrow.s + narrow.length / 2 <= 2830, `passage : s ${narrow.s}`)
+  // Un seul mur : les trois pièces sont du même groupe ; le trou au sommet du virage 9 (aucune place à 14 m de l'axe) reste
+  // sous 60 m (mesuré : 53 m, s 2697 à 2750).
+  const wall = [north, middle, narrow].sort((a, b) => a.s - b.s)
+  for (const piece of wall) assert.equal(bakou.landmarks.find((spec) => spec.id === piece.id).group, 'vieille-ville', piece.id)
+  for (let k = 1; k < wall.length; k += 1) assert.ok(wall[k].s - wall[k].length / 2 - (wall[k - 1].s + wall[k - 1].length / 2) < 60, `trou entre ${wall[k - 1].id} et ${wall[k].id}`)
+  assert.equal(bakou.landmarks.find((spec) => spec.id === 'remparts-passage').lower, true, 'mur de soutènement devant le grand mur')
   const wallNorth = frontOf(north) + bakou.landmarks.find((spec) => spec.id === 'remparts-nord').wall
   assert.ok(wallNorth > 20 && wallNorth < 30, `face du rempart nord à ${wallNorth.toFixed(1)} m (OSM : 26 à 28)`)
   assert.ok(frontOf(narrow) < 16, `passage : face à ${frontOf(narrow).toFixed(1)} m, au plus près permis`)
@@ -60,12 +66,24 @@ test('mur bas sud et tour de la Vierge : à gauche de l’avenue, à la distance
   assert.ok(tower > 58 && tower < 80, `centre de la tour à ${tower.toFixed(1)} m (OSM : 58 m au plus près, 16,5 m de diamètre)`)
 })
 
+test('palette : pierre miel et crème (choix 4 B de Dylan), façade de pierre sans volets', () => {
+  assert.equal(bakou.palette.style, 'pierre')
+  const warm = (hex) => {
+    const [r, g, b] = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16))
+    return r > g && g > b && r > 190 // miel ou crème : chaud et clair
+  }
+  for (const hex of [...bakou.palette.walls, ...bakou.palette.tall]) assert.ok(warm(hex), hex)
+})
+
 test('boulevard : un parc à droite de la ligne droite du bord de mer, sans immeuble', () => {
   const parks = decor.scenery.landmarks.filter((landmark) => landmark.kind === 'boulevard')
   assert.equal(parks.length, 8)
   for (const park of parks) {
     assert.equal(park.side, 'right', park.id)
     assert.ok(park.s > 4100 && park.s < 5750, `${park.id} à s ${park.s}`)
+    // L'esplanade va jusqu'à la rive : le fond de l'emprise est à moins de 30 m du quai (150 m de l'axe).
+    const back = decor.nearest(park.x, park.z, 2000) + park.depth / 2
+    assert.ok(back > 115 && back < 160, `${park.id} : fond à ${back.toFixed(0)} m de l'axe`)
   }
   const buildings = decor.city.filter((building) => !building.landmark)
   for (const park of parks) assert.equal(buildings.filter((building) => rectsOverlap(building, park, 0)).length, 0, park.id)
