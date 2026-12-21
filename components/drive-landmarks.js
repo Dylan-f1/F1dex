@@ -10,7 +10,7 @@ import { getTerrain } from '@/lib/terrain'
 import { buildersOf } from './circuits'
 import { createBatch } from './drive-batch'
 import { lightWindows } from './drive-night'
-import { facadeTexture, shopTexture, stoneFacadeTexture, stoneShopTexture } from './drive-textures'
+import { ATLAS_SIZE, arcadeAtlasTexture, ashlarTexture, breakTiling, facadeAtlasTexture, facadeTexture, grassTexture, gravelTexture, pavementTexture, shopTexture, stoneAtlasTexture, stoneFacadeTexture, stoneShopTexture } from './drive-textures'
 
 const REACH = 900 // m : au-delà (moins le rayon de la case), les repères ne sont plus dessinés
 const FOUNDATION = 0.6 // m sous le point le plus bas de l'emprise
@@ -134,10 +134,55 @@ export function buildLandmarks(THREE, road, resources, fogFar = Infinity) {
     return { low, high }
   }
 
+  // Matières « de détail » (2026-12-16, chantier monaco-matieres) : façades en images de 4 × 4 travées toutes différentes (comme les
+  // immeubles de la ville, components/drive-city.js), rez-de-chaussée à quatre arcades, pierre de taille du socle, dalles et gravier
+  // du sol autour des bâtiments. Créées à la première demande : un circuit qui ne s'en sert pas ne les paie pas, et les matières
+  // `facade`, `shop`, `pierre`, `pierreRez` des autres repères (Casino compris) restent celles d'avant.
+  const detailRandom = seededRandom(`details:${road.key}`)
+  let detailReady = false
+  function ensureDetail() {
+    if (detailReady) return
+    detailReady = true
+    const maps = [facadeAtlasTexture(THREE), stoneAtlasTexture(THREE), arcadeAtlasTexture(THREE), ashlarTexture(THREE), pavementTexture(THREE), gravelTexture(THREE), grassTexture(THREE)]
+    resources.push(...maps)
+    const [riviera, pierre, arcade, ashlar, pavement, gravel, grass] = maps
+    materials.detailFacade = { material: material({ map: riviera, roughness: 0.92 }), cast: true }
+    materials.detailStone = { material: material({ map: pierre, roughness: 0.92 }), cast: true }
+    materials.detailArcade = { material: material({ map: arcade, roughness: 0.92 }), cast: true }
+    materials.wallStone = { material: material({ map: ashlar, roughness: 0.95 }), cast: true }
+    // Sols : horizontaux seulement (la casse de répétition tourne le motif, il ne faut pas la mettre sur un mur).
+    materials.paving = { material: breakTiling(material({ map: pavement, roughness: 1 })), cast: false }
+    materials.pathGravel = { material: breakTiling(material({ map: gravel, roughness: 1 })), cast: false }
+    materials.lawn = { material: breakTiling(material({ map: grass, roughness: 1 })), cast: false }
+    lightWindows(THREE, road, materials.detailFacade.material, 'facade', resources)
+    lightWindows(THREE, road, materials.detailStone.material, 'pierre', resources)
+  }
+
   // Corps d'un grand bâtiment : rez-de-chaussée voûté, étages à fenêtres, corniche. Renvoie l'altitude du haut. `stone` :
   // façade « pierre et hautes fenêtres » (matières `pierre` et `pierreRez`) au lieu de celle des fenêtres à volets.
-  function body(origin, { length, depth, floors, base, high, wall, offsetX = 0, offsetZ = 0, ground = 5.4, into = batch, stone = false }) {
+  // `detail` (`'riviera'` : fenêtres à volets, balcons ; `'pierre'` : hautes fenêtres, balconnets de fer) : façade en atlas, rez-
+  // de-chaussée à arcades dont la hauteur est celle de l'étage, socle de pierre de taille jusqu'au sol, cordon à chaque étage
+  // et chaînes d'angle (relief que la texture seule ne donne pas). Le motif est décalé d'un nombre entier de travées.
+  function body(origin, { length, depth, floors, base, high, wall, offsetX = 0, offsetZ = 0, ground = 5.4, into = batch, stone = false, detail = null }) {
     const groundFloor = high + ground
+    if (detail) {
+      ensureDetail()
+      const shift = [Math.floor(detailRandom() * ATLAS_SIZE), Math.floor(detailRandom() * ATLAS_SIZE)]
+      if (high - base > 0.05) into.box('wallStone', origin, { w: length, h: high - base, d: depth, x: offsetX, z: offsetZ, y: (base + high) / 2 }, wall, 3)
+      into.box('detailArcade', origin, { w: length, h: ground, d: depth, x: offsetX, z: offsetZ, y: high + ground / 2 }, wall, [BAY, ground], [shift[0], 0])
+      const upper = (floors - 1) * BAY
+      const light = wall.clone().lerp(new THREE.Color('#fbf7ee'), 0.35)
+      if (upper > 0) {
+        into.box(detail === 'pierre' ? 'detailStone' : 'detailFacade', origin, { w: length, h: upper, d: depth, x: offsetX, z: offsetZ, y: groundFloor + upper / 2 }, wall, BAY, shift)
+        // Chaînes d'angle : quatre pilastres clairs qui saillent de 15 cm, de la corniche du bas à celle du haut.
+        for (const a of [-1, 1]) for (const b of [-1, 1]) into.box('paint', origin, { w: 0.9, h: upper, d: 0.9, x: offsetX + a * (length / 2 - 0.3), z: offsetZ + b * (depth / 2 - 0.3), y: groundFloor + upper / 2 }, light)
+      }
+      // Cordon entre le rez-de-chaussée et le premier étage (30 cm de haut, 25 cm de saillie).
+      into.box('paint', origin, { w: length + 0.5, h: 0.32, d: depth + 0.5, x: offsetX, z: offsetZ, y: groundFloor + 0.05 }, light)
+      const top = groundFloor + upper
+      into.box('paint', origin, { w: length + 0.8, h: 0.6, d: depth + 0.8, x: offsetX, z: offsetZ, y: top + 0.3 }, tone(STONE))
+      return top + 0.6
+    }
     into.box(stone ? 'pierreRez' : 'shop', origin, { w: length, h: groundFloor - base, d: depth, x: offsetX, z: offsetZ, y: (base + groundFloor) / 2 }, wall, BAY)
     const upper = (floors - 1) * BAY
     if (upper > 0) into.box(stone ? 'pierre' : 'facade', origin, { w: length, h: upper, d: depth, x: offsetX, z: offsetZ, y: groundFloor + upper / 2 }, wall, BAY)
@@ -148,7 +193,7 @@ export function buildLandmarks(THREE, road, resources, fogFar = Infinity) {
 
   // Dessins du circuit affiché (components/circuits/<slug>.js) : un par `kind` de repère. Un circuit qui veut une matière
   // de plus l'ajoute à `materials` (avec `material(réglages)`) avant de dessiner, sous un nom à lui.
-  const kit = { THREE, road, resources, batch, tone, footing, body, random, groundY, swappable, animate, material, materials, shapes: { pyramid, dome, gable }, BAY, FOUNDATION }
+  const kit = { THREE, road, resources, batch, tone, footing, body, random, groundY, swappable, animate, material, materials, detail: ensureDetail, shapes: { pyramid, dome, gable }, BAY, FOUNDATION }
   const builders = buildersOf(road.key)(kit)
   for (const landmark of landmarks) {
     current = silhouettes.has(landmark.id) ? far : near

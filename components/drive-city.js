@@ -9,13 +9,14 @@ import { seededRandom } from '@/lib/noise'
 import { getTerrain } from '@/lib/terrain'
 import { createBatch } from './drive-batch'
 import { lightWindows } from './drive-night'
-import { ATLAS_SIZE, facadeAtlasTexture, shopAtlasTexture, stoneAtlasTexture, stoneShopTexture, towerAtlasTexture } from './drive-textures'
+import { ATLAS_SIZE, facadeAtlasTexture, roofTilesTexture, shopAtlasTexture, stoneAtlasTexture, stoneShopTexture, towerAtlasTexture } from './drive-textures'
 
 const REACH = 800 // m : au-delà (moins le rayon de la case), les immeubles ne sont plus dessinés
 const CORNICE = { height: 0.4, overhang: 0.28 }
 const ROOF_PITCH = 0.42 // hauteur du faîtage / demi-profondeur
 const FOUNDATION = 0.4 // m sous le point le plus bas de l'emprise
 const GABLE_SHARE = 62 // % d'immeubles à toit de tuiles ; les autres ont un toit en terrasse (sauf `gables` de la ville)
+const ROOF_TILE = 2.4 // m par répétition de l'image des tuiles
 
 // Toit à deux pans (le long de l'emprise) : pans et pignons, séparés pour que les pignons reprennent la couleur du mur.
 function gableGeometries(THREE, length, depth, cache, resources) {
@@ -24,10 +25,11 @@ function gableGeometries(THREE, length, depth, cache, resources) {
   const rise = (depth / 2) * ROOF_PITCH
   const hx = length / 2 + 0.25
   const hz = depth / 2 + 0.25
-  const make = (triangles) => {
+  // `uvOf` : coordonnées de l'image des tuiles d'un sommet (les pignons n'en ont pas besoin : zéro).
+  const make = (triangles, uvOf = null) => {
     const geometry = new THREE.BufferGeometry()
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(triangles.flat(), 3))
-    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(new Array(triangles.length * 2).fill(0), 2))
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvOf ? triangles.flatMap(uvOf) : new Array(triangles.length * 2).fill(0), 2))
     geometry.computeVertexNormals()
     resources.push(geometry)
     return geometry
@@ -37,7 +39,7 @@ function gableGeometries(THREE, length, depth, cache, resources) {
     [-hx, 0, -hz], [hx, rise, 0], [-hx, rise, 0],
     [-hx, 0, hz], [hx, rise, 0], [hx, 0, hz],
     [-hx, 0, hz], [-hx, rise, 0], [hx, rise, 0],
-  ])
+  ], ([x, , z]) => [x / ROOF_TILE, ((hz - Math.abs(z)) / hz) * (Math.hypot(hz, rise) / ROOF_TILE)]) // v : de l'égout au faîtage, le long du pan
   const inner = length / 2
   const gables = make([
     [-inner, 0, -depth / 2], [-inner, rise * 0.95, 0], [-inner, 0, depth / 2],
@@ -69,7 +71,8 @@ export function buildCity(THREE, road, resources) {
   const facade = towers ? towerAtlasTexture(THREE) : stone ? stoneAtlasTexture(THREE) : facadeAtlasTexture(THREE)
   const shop = towers ? facade : stone ? stoneShopTexture(THREE) : shopAtlasTexture(THREE)
   const gableShare = palette.gables ?? GABLE_SHARE
-  resources.push(...new Set([facade, shop]))
+  const roofTiles = roofTilesTexture(THREE) // tuiles canal (2026-12-16) : les toits n'étaient qu'un aplat de couleur
+  resources.push(...new Set([facade, shop, roofTiles]))
   const material = (settings) => {
     const made = new THREE.MeshStandardMaterial({ vertexColors: true, ...settings })
     resources.push(made)
@@ -78,7 +81,7 @@ export function buildCity(THREE, road, resources) {
   const materials = {
     facade: { material: material({ map: facade, roughness: 0.92 }), cast: true },
     shop: { material: material({ map: shop, roughness: 0.92 }), cast: true },
-    roof: { material: material({ roughness: 0.82, side: THREE.DoubleSide }), cast: true },
+    roof: { material: material({ map: roofTiles, roughness: 0.82, side: THREE.DoubleSide }), cast: true },
     paint: { material: material({ roughness: 0.85 }), cast: true },
     metal: { material: material({ roughness: 0.5, metalness: 0.4 }), cast: true },
     cloth: { material: material({ roughness: 0.9, side: THREE.DoubleSide }), cast: true },

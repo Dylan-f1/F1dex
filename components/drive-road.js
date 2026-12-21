@@ -14,7 +14,7 @@ import { v2 } from '@/lib/monaco-v2'
 import { getTunnel } from '@/lib/tunnel'
 import { byCell, createBatch } from './drive-batch'
 import { buildTerrainMesh } from './drive-terrain'
-import { asphaltTexture, barrierTexture, breakTiling, checkerTexture, concreteTexture, fenceTexture, grassTexture, gravelTexture, masonryTexture, pavementTexture, tyreStackTexture } from './drive-textures'
+import { ashlarTexture, asphaltTexture, barrierTexture, breakTiling, checkerTexture, concreteTexture, fenceTexture, grassTexture, gravelTexture, pavementTexture, tyreStackTexture } from './drive-textures'
 
 const CHUNK = 96 // échantillons (environ 240 m) par morceau de bande : les morceaux hors champ ne sont pas dessinés
 const GROUND_MARGIN = 2600 // m de sol autour du circuit : la brume le recouvre avant son bord
@@ -203,8 +203,9 @@ export function buildRoad(THREE, road, resources, around = null) {
   const kerbMaterial = surface({ map: concrete, roughness: 0.7 }, 6)
   const deckMaterial = surface({ map: concrete, roughness: 0.9 }, 3)
   const beltMaterial = surface({ roughness: 0.65 }, 0)
-  // Mur de soutènement : pierre de taille dans une rue, béton sur un circuit.
-  const wallMaterial = surface({ map: street ? texture(masonryTexture) : concrete }, 0)
+  // Mur de soutènement : pierre de taille (assises irrégulières, joints creusés, usure ; 2026-12-16) dans une rue, béton sur un
+  // circuit. Pas de casse de répétition : elle tournerait les assises.
+  const wallMaterial = surface({ map: street ? texture(ashlarTexture) : concrete }, 0)
   const fenceMaterial = surface({ map: texture(fenceTexture), alphaTest: 0.3, roughness: 0.5, metalness: 0.2 }, 0)
   const red = colour('#d8271c')
   // Réglages du circuit (capacités communes du 2026-12-15, docs/CIRCUITS.md) : `kerbs`, couleurs des vibreurs en

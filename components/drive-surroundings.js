@@ -8,11 +8,11 @@ import { SURROUNDINGS, farBlocks, getSurroundings } from '@/lib/monaco-surroundi
 import { getRocher, terraceLift } from '@/lib/monaco-v2-relief'
 import { seededRandom } from '@/lib/noise'
 import { getTerrain } from '@/lib/terrain'
-import { facadeTexture, waterTexture } from './drive-textures'
+import { facadeAtlasTexture, waterTexture } from './drive-textures'
 
 const WATER_TILE = 30 // m par répétition de la texture de l'eau (comme le port)
 const SEA_EDGE = 3600 // m : la mer s'étend jusque-là, sous la brume
-const ROOF_UV = [0.08, 0.12] // un point d'enduit uni de la texture des façades : le dessus des pâtés n'a pas de fenêtres
+const ROOF_UV = [0.12, 0.5] // en travées : un point d'enduit uni de l'image des façades (à gauche des volets, ni descente d'eau ni balcon) : le dessus des pâtés n'a pas de fenêtres
 
 // Ce que le sol doit savoir de l'entourage (pour components/drive-terrain.js) : la mer, ou null hors de Monaco.
 export function surroundingsGround(road) {
@@ -60,7 +60,8 @@ export function buildSurroundings(THREE, road, resources) {
   const random = seededRandom(`entourage:${road.key}:a`) // même graine que la variante a choisie : mêmes teintes
 
   // Pâtés en gradins : une boîte instanciée par taille et par nombre d'étages, façades à fenêtres, dessus uni.
-  const facade = keep(facadeTexture(THREE))
+  // Image de 4 × 4 travées toutes différentes (2026-12-16) ; chaque famille de pâtés en montre une autre partie.
+  const facade = keep(facadeAtlasTexture(THREE))
   const material = keep(new THREE.MeshStandardMaterial({ map: facade, roughness: 0.92 }))
   const palette = cityPalette(road)
   // Monaco v2 (?monaco=gradins, ?monaco=rocher ; lib/monaco-v2-relief.js) : chaque pâté monte sur un socle de pierre
@@ -94,13 +95,15 @@ export function buildSurroundings(THREE, road, resources) {
   for (const members of families.values()) {
     const { length, depth, floors } = members[0]
     const height = floors * CITY.bay + 1
+    // Décalage entier de travées, tiré de la taille (stable d'un tour à l'autre) : une instance partage la géométrie de sa famille.
+    const shift = [Math.floor(length + depth) % 4, (floors * 3 + Math.floor(length)) % 4]
     const geometry = keep(new THREE.BoxGeometry(length, height, depth))
     const { uv, normal } = geometry.attributes
     for (let vertex = 0; vertex < uv.count; vertex += 1) {
       if (Math.abs(normal.getY(vertex)) > 0.5) uv.setXY(vertex, ...ROOF_UV)
       else {
         const across = Math.abs(normal.getX(vertex)) > 0.5 ? depth : length
-        uv.setXY(vertex, (uv.getX(vertex) * across) / CITY.bay, (uv.getY(vertex) * height) / CITY.bay)
+        uv.setXY(vertex, (uv.getX(vertex) * across) / CITY.bay + shift[0], (uv.getY(vertex) * height) / CITY.bay + shift[1])
       }
     }
     const mesh = new THREE.InstancedMesh(geometry, material, members.length)

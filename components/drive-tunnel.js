@@ -12,7 +12,7 @@ import { seededRandom } from '@/lib/noise'
 import { heightAt } from '@/lib/relief'
 import { TUNNEL, galleryPillars, galleryProfile, getTunnel, roofPlan } from '@/lib/tunnel'
 import { createBatch } from './drive-batch'
-import { breakTiling, facadeTexture, masonryTexture, tunnelConcreteTexture, tunnelTileTexture } from './drive-textures'
+import { breakTiling, facadeAtlasTexture, masonryTexture, tunnelConcreteTexture, tunnelTileTexture } from './drive-textures'
 
 const TILE = 6 // m par répétition de la texture
 const RING_STEP = 5 // m entre deux anneaux de la galerie
@@ -212,7 +212,9 @@ export function buildTunnel(THREE, road, resources) {
     const seaFoot = TUNNEL.gallery.height + TUNNEL.shell
     sweep('deck', [...edge(-deckHalf, seaFoot, top), [-deckHalf, top], [deckHalf, top], ...edge(deckHalf, top, -2)], { tint: STONE_DECK, tile: 3 })
     const masonry = masonryTexture(THREE)
-    const facade = facadeTexture(THREE)
+    // Façades en images de 4 × 4 travées toutes différentes (2026-12-16, comme les immeubles de la rue) ; le motif suit l'abscisse
+    // de la route, deux immeubles voisins ne montrent donc pas les mêmes fenêtres.
+    const facade = facadeAtlasTexture(THREE)
     resources.push(masonry, facade)
     const decor = createBatch(THREE)
     const colour = new THREE.Color()

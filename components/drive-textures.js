@@ -1146,6 +1146,467 @@ function shopAtlas() {
   })
 }
 
+// Rez-de-chaussée des grands bâtiments de Monaco (Café de Paris, Hôtel de Paris, hôtels ; 2026-12-16) : socle à bossages
+// (joints creusés, un ton par pierre, pied sali) et quatre arcades différentes, une par colonne de l'image : arcade ouverte à
+// claveau, porte vitrée à imposte en éventail, baie de café sous un rideau, arcade fermée par une grille de fer. Sans texte
+// ni enseigne. Presque blanc : la teinte de chaque bâtiment vient de la couleur des sommets. Dessin de Claude.
+function arcadeAtlas() {
+  const noise = createNoise('arcade-atlas')
+  const random = seededRandom('arcade-atlas-baies')
+  const courses = 8
+  const tones = Array.from({ length: courses * 8 }, () => random())
+  return drawing('arcade-atlas', BAY * ATLAS, BAY, function* (context, width, height) {
+    yield* paintPixels(context, width, height, (u, v) => {
+      const row = Math.floor(v * courses)
+      const edge = (v * courses) % 1
+      const along = u * 8 + (row % 2) * 0.5
+      const blockU = along % 1
+      const joint = edge < 0.06 || blockU < 0.03 || blockU > 0.97
+      const tone = tones[row * 8 + (Math.floor(along) % 8)]
+      const patch = fbm(noise, u * 12, v * 3, 3, 12)
+      const grain = noise(u * 512, v * 128, 512)
+      const dirt = Math.pow(Math.max(0, v - 0.78) / 0.22, 2) * 38 // pied du mur sali
+      const value = 218 + (tone - 0.5) * 22 + (patch - 0.5) * 26 + (grain - 0.5) * 14 - dirt
+      return joint ? [value - 46, value - 48, value - 54] : [value, value - 2, value - 7]
+    })
+    yield
+    const arch = (ox, grow) => {
+      context.beginPath()
+      context.moveTo(ox + 52 - grow, 256)
+      context.lineTo(ox + 52 - grow, 98)
+      context.arc(ox + 128, 98, 76 + grow, Math.PI, 0)
+      context.lineTo(ox + 204 + grow, 256)
+      context.closePath()
+    }
+    for (let column = 0; column < ATLAS; column += 1) {
+      const ox = column * BAY
+      // Encadrement saillant : ombre, pierre claire, claveaux (joints radiaux) et clef.
+      context.fillStyle = 'rgba(40,34,26,0.28)'
+      context.save()
+      context.translate(5, 4)
+      arch(ox, 12)
+      context.fill()
+      context.restore()
+      context.fillStyle = '#f2eee4'
+      arch(ox, 12)
+      context.fill()
+      context.strokeStyle = 'rgba(70,62,50,0.45)'
+      context.lineWidth = 1.6
+      for (let step = 1; step < 12; step += 1) {
+        const angle = Math.PI + (step * Math.PI) / 12
+        context.beginPath()
+        context.moveTo(ox + 128 + Math.cos(angle) * 76, 98 + Math.sin(angle) * 76)
+        context.lineTo(ox + 128 + Math.cos(angle) * 88, 98 + Math.sin(angle) * 88)
+        context.stroke()
+      }
+      context.fillStyle = '#f7f3ea'
+      context.beginPath()
+      context.moveTo(ox + 116, 4)
+      context.lineTo(ox + 140, 4)
+      context.lineTo(ox + 136, 24)
+      context.lineTo(ox + 120, 24)
+      context.fill()
+      context.fillStyle = 'rgba(70,62,50,0.4)'
+      context.fillRect(ox + 28, 96, 24, 4) // impost
+      context.fillRect(ox + 204, 96, 24, 4)
+      // Ouverture.
+      context.save()
+      arch(ox, 0)
+      context.clip()
+      context.fillStyle = '#2a2622'
+      context.fillRect(ox + 40, 20, 176, 240)
+      if (column === 1) {
+        // Porte vitrée à deux battants, imposte en éventail, poignées de laiton.
+        const glass = context.createLinearGradient(0, 100, 0, 256)
+        glass.addColorStop(0, '#4a5c69')
+        glass.addColorStop(1, '#1c2630')
+        context.fillStyle = glass
+        context.fillRect(ox + 52, 100, 152, 156)
+        context.strokeStyle = '#d8d1c0'
+        context.lineWidth = 4
+        context.beginPath()
+        context.moveTo(ox + 128, 22)
+        context.lineTo(ox + 128, 256)
+        context.moveTo(ox + 52, 190)
+        context.lineTo(ox + 204, 190)
+        context.stroke()
+        context.lineWidth = 2.4
+        for (let rib = 1; rib < 8; rib += 1) {
+          const angle = Math.PI + (rib * Math.PI) / 8
+          context.beginPath()
+          context.moveTo(ox + 128, 98)
+          context.lineTo(ox + 128 + Math.cos(angle) * 76, 98 + Math.sin(angle) * 76)
+          context.stroke()
+        }
+        context.fillStyle = '#b89a58'
+        context.fillRect(ox + 116, 200, 4, 22)
+        context.fillRect(ox + 136, 200, 4, 22)
+      } else if (column === 2) {
+        // Baie de café : vitre qui reflète le ciel, rideau court tiré sur la moitié basse, bord festonné.
+        const glass = context.createLinearGradient(0, 100, 0, 256)
+        glass.addColorStop(0, '#6a8091')
+        glass.addColorStop(0.5, '#2b3640')
+        glass.addColorStop(1, '#1b232b')
+        context.fillStyle = glass
+        context.fillRect(ox + 52, 100, 152, 156)
+        context.fillStyle = 'rgba(236,228,208,0.86)'
+        context.fillRect(ox + 52, 160, 152, 96)
+        context.beginPath()
+        for (let scallop = 0; scallop < 8; scallop += 1) context.arc(ox + 61 + scallop * 19, 160, 9.5, 0, Math.PI)
+        context.fill()
+        context.fillStyle = 'rgba(120,104,84,0.3)'
+        for (let fold = ox + 58; fold < ox + 204; fold += 11) context.fillRect(fold, 160, 2, 96)
+        context.fillStyle = '#3a3835'
+        context.fillRect(ox + 52, 156, 152, 4) // tringle
+      } else if (column === 3) {
+        // Arcade fermée d'une grille de fer forgé : barreaux, traverse, volutes.
+        context.fillStyle = 'rgba(214,170,98,0.2)'
+        context.fillRect(ox + 52, 130, 152, 126)
+        context.strokeStyle = '#17181a'
+        context.lineWidth = 3
+        for (let bar = ox + 58; bar < ox + 204; bar += 10) {
+          context.beginPath()
+          context.moveTo(bar, 100)
+          context.lineTo(bar, 256)
+          context.stroke()
+        }
+        context.lineWidth = 4
+        context.beginPath()
+        context.moveTo(ox + 52, 196)
+        context.lineTo(ox + 204, 196)
+        context.moveTo(ox + 52, 112)
+        context.lineTo(ox + 204, 112)
+        context.stroke()
+        context.lineWidth = 2.4
+        for (let curl = 0; curl < 3; curl += 1) {
+          context.beginPath()
+          context.arc(ox + 78 + curl * 50, 154, 12, 0, Math.PI * 1.6)
+          context.stroke()
+        }
+      } else {
+        const light = context.createLinearGradient(0, 120, 0, 256)
+        light.addColorStop(0, 'rgba(214,170,98,0)')
+        light.addColorStop(1, 'rgba(214,170,98,0.5)')
+        context.fillStyle = light
+        context.fillRect(ox + 52, 120, 152, 136)
+      }
+      context.restore()
+      // Seuil, coulures sous les retombées de l'arc.
+      context.fillStyle = '#d9d3c4'
+      context.fillRect(ox + 36, 247, 184, 9)
+      context.fillStyle = 'rgba(40,34,26,0.32)'
+      context.fillRect(ox + 36, 247, 184, 2)
+      streak(context, ox + 28 + random() * 8, 100, 6 + random() * 6, 50 + random() * 70, 0.12 + random() * 0.18)
+      streak(context, ox + 214 + random() * 8, 100, 6 + random() * 6, 50 + random() * 70, 0.12 + random() * 0.18)
+      context.fillStyle = 'rgba(40,34,26,0.3)'
+      context.fillRect(ox, 0, BAY, 5)
+      yield
+    }
+  })
+}
+
+// Mur de soutènement en pierre de taille (rues de Monaco, mur du quai ; 2026-12-16) : 3 m sur 3 m, six assises de hauteurs
+// différentes (0,36 à 0,64 m), blocs de longueurs différentes, joints creusés, arêtes ébréchées, grain piqueté, quelques blocs
+// refaits plus clairs ou noircis, taches de ruissellement, lichen, trous de drainage. Clair : la teinte vient des sommets
+// (`retaining` de drive-road.js). Ne se pose que sur un mur (pas de casse de répétition : elle tournerait les assises). Le bas du
+// canevas est le niveau de la piste. Dessin de Claude.
+function ashlar() {
+  const noise = createNoise('assises')
+  const random = seededRandom('assises-blocs')
+  const METRES = 3
+  const heights = [0.5, 0.42, 0.6, 0.48, 0.36, 0.64]
+  let top = 0
+  const rows = heights.map((height) => {
+    const widths = []
+    let total = 0
+    while (total < METRES - 0.4) {
+      const width = 0.6 + random() * 0.9
+      widths.push(width)
+      total += width
+    }
+    let x = 0
+    const blocks = widths.map((width) => {
+      const made = { x0: x, x1: x + (width * METRES) / total, tone: 0.9 + random() * 0.2, repaired: random() < 0.08, dark: random() < 0.07 }
+      x = made.x1
+      return made
+    })
+    const row = { top, bottom: top + height, blocks }
+    top += height
+    return row
+  })
+  return drawing('assises', 512, 512, function* (context, size) {
+    yield* paintPixels(context, size, size, (u, v) => {
+      const x = u * METRES
+      const y = v * METRES
+      let row = rows[rows.length - 1]
+      for (const candidate of rows) {
+        if (y < candidate.bottom) {
+          row = candidate
+          break
+        }
+      }
+      let block = row.blocks[row.blocks.length - 1]
+      for (const candidate of row.blocks) {
+        if (x < candidate.x1) {
+          block = candidate
+          break
+        }
+      }
+      const fromTop = y - row.top
+      const fromBottom = row.bottom - y
+      const edge = Math.min(x - block.x0, block.x1 - x, fromTop, fromBottom)
+      const grain = noise(u * 300, v * 300, 300)
+      if (edge < 0.014) {
+        const mortar = 104 + grain * 34
+        return [mortar, mortar - 3, mortar - 11]
+      }
+      const patch = fbm(noise, u * 5, v * 5, 4, 5)
+      const pit = noise(u * 420 + 3, v * 420 + 9, 420) > 0.8 ? 26 : 0
+      const grime = Math.max(0, fbm(noise, u * 2 + 5, v * 2 + 1, 3, 2) - 0.5) * 110
+      let value = 206 * block.tone + (patch - 0.5) * 34 + (grain - 0.5) * (block.repaired ? 8 : 18) - pit - grime
+      if (block.repaired) value += 16
+      if (block.dark) value -= 24
+      if (fromTop < 0.05) value += 12 // arête du haut éclairée
+      if (fromBottom < 0.05) value -= 16 // arête du bas dans l'ombre
+      return [value, value - 4, value - 14]
+    })
+    yield
+    // Arêtes ébréchées : petits éclats sombres aux angles de quelques blocs.
+    context.fillStyle = 'rgba(70,64,54,0.6)'
+    const scale = size / METRES
+    for (const row of rows) {
+      for (const block of row.blocks) {
+        if (random() < 0.6) continue
+        const corner = random() < 0.5 ? block.x0 : block.x1
+        const rim = random() < 0.5 ? row.top : row.bottom
+        if (rim === 0 || rim === METRES) continue // pas sur la couture de la répétition : les éclats se répéteraient en rang
+        const bite = (0.03 + random() * 0.05) * scale
+        tiled(size, (ox, oy) => {
+          context.beginPath()
+          context.moveTo(corner * scale + ox, rim * scale + oy)
+          context.lineTo(corner * scale + ox + (corner === block.x0 ? bite : -bite), rim * scale + oy)
+          context.lineTo(corner * scale + ox, rim * scale + oy + (rim === row.top ? bite : -bite))
+          context.fill()
+        })
+      }
+    }
+    // Trous de drainage (barbacanes) au milieu de la troisième assise, avec leur trace qui descend.
+    for (const at of [0.9, 2.15]) {
+      const px = at * scale
+      const py = ((rows[2].top + rows[2].bottom) / 2) * scale
+      streak(context, px - 5, py, 11, 70, 0.34)
+      context.fillStyle = '#16140f'
+      context.beginPath()
+      context.ellipse(px, py, 7, 5, 0, 0, Math.PI * 2)
+      context.fill()
+    }
+    // Ruissellement : de longues coulures grises qui partent du haut d'une assise.
+    for (let run = 0; run < 14; run += 1) {
+      const y = random() * size * 0.7
+      streak(context, random() * size, y, 3 + random() * 9, Math.min(size - y, 60 + random() * 190), 0.1 + random() * 0.2)
+    }
+    yield
+    // Lichen et mousse : taches vert-gris douces.
+    for (let patch = 0; patch < 16; patch += 1) {
+      const x = random() * size
+      const y = random() * size
+      const radius = 8 + random() * 24
+      const lichen = context.createRadialGradient(x, y, 0, x, y, radius)
+      lichen.addColorStop(0, `rgba(96,112,70,${0.2 + random() * 0.18})`)
+      lichen.addColorStop(1, 'rgba(96,112,70,0)')
+      tiled(size, (ox, oy) => {
+        context.fillStyle = lichen
+        context.save()
+        context.translate(ox, oy)
+        context.fillRect(x - radius, y - radius, radius * 2, radius * 2)
+        context.restore()
+      })
+    }
+  })
+}
+
+// Quai du port (2026-12-16) : 7,5 m sur 7,5 m, grandes dalles de béton de 2,5 m à joints de dilatation (bitume noir), un ton par
+// dalle, fissures fines, taches d'huile et d'eau (ni plaque de réfection ni caniveau : un élément reconnaissable se répéterait en file). Presque clair : la teinte
+// vient de la couleur des sommets. Pas de casse de répétition (les joints se doubleraient), d'où l'image grande. Dessin de Claude.
+function quay() {
+  const noise = createNoise('quai')
+  const random = seededRandom('quai-dalles')
+  const size = 768
+  const slab = size / 3
+  const tones = Array.from({ length: 9 }, () => random() - 0.5)
+  return drawing('quai', size, size, function* (context) {
+    yield* paintPixels(context, size, size, (u, v) => {
+      const tone = tones[Math.floor(v * 3) * 3 + Math.floor(u * 3)]
+      const patch = fbm(noise, u * 6, v * 6, 3, 6)
+      const grain = noise(u * 300, v * 300, 300)
+      const wear = Math.max(0, fbm(noise, u * 3 + 4, v * 3 + 2, 3, 3) - 0.55) * 60
+      const value = 212 + tone * 24 + (patch - 0.5) * 36 + (grain - 0.5) * 22 - wear
+      return [value, value - 2, value - 8]
+    })
+    yield
+    // Joints de dilatation : trait de bitume, liseré clair de chaque côté.
+    for (let joint = 0; joint < 3; joint += 1) {
+      const at = joint * slab
+      for (const [x, y, w, h] of [[at - 2, 0, 4, size], [0, at - 2, size, 4]]) {
+        tiled(size, (ox, oy) => {
+          context.fillStyle = 'rgba(28,26,24,0.72)'
+          context.fillRect(x + ox, y + oy, w, h)
+        })
+      }
+      for (const [x, y, w, h] of [[at + 2, 0, 1.5, size], [0, at + 2, size, 1.5]]) {
+        context.fillStyle = 'rgba(255,255,255,0.18)'
+        context.fillRect(x, y, w, h)
+      }
+    }
+    // Fissures fines dans quelques dalles.
+    context.strokeStyle = 'rgba(40,38,34,0.55)'
+    context.lineWidth = 1.3
+    for (let crack = 0; crack < 7; crack += 1) {
+      let x = random() * size
+      let y = random() * size
+      context.beginPath()
+      context.moveTo(x, y)
+      for (let step = 0; step < 7; step += 1) {
+        x += (random() - 0.4) * 38
+        y += (random() - 0.4) * 38
+        context.lineTo(x, y)
+      }
+      context.stroke()
+    }
+    yield
+    // Taches : huile (sombres, nettes), eau séchée (claires et larges).
+    for (let stain = 0; stain < 26; stain += 1) {
+      const x = random() * size
+      const y = random() * size
+      const radius = 8 + random() * 40
+      const oil = random() < 0.4
+      const blot = context.createRadialGradient(x, y, 0, x, y, radius)
+      blot.addColorStop(0, oil ? `rgba(26,24,22,${0.22 + random() * 0.25})` : `rgba(70,64,56,${0.08 + random() * 0.14})`)
+      blot.addColorStop(1, 'rgba(40,36,32,0)')
+      tiled(size, (ox, oy) => {
+        context.fillStyle = blot
+        context.save()
+        context.translate(ox, oy)
+        context.fillRect(x - radius, y - radius, radius * 2, radius * 2)
+        context.restore()
+      })
+    }
+  })
+}
+
+// Bordure de granit du quai (2026-12-16) : 2 m sur 0,5 m, deux pierres d'un mètre, mouchetures de quartz et de mica, joints
+// serrés, éclats au bord qui donne sur l'eau, traces de gomme des défenses et des amarres. Dessin de Claude.
+function kerb() {
+  const noise = createNoise('bordure')
+  const random = seededRandom('bordure-pierres')
+  return drawing('bordure', 512, 128, function* (context, width, height) {
+    yield* paintPixels(context, width, height, (u, v) => {
+      const stone = Math.floor(u * 2)
+      const fleck = noise(u * 420, v * 105, 420)
+      const patch = fbm(noise, u * 4, v * 2, 3, 4)
+      const value = 176 + (stone ? 8 : -6) + (patch - 0.5) * 30 + (fleck - 0.5) * 70
+      return [value, value - 1, value - 4]
+    })
+    context.fillStyle = 'rgba(24,22,20,0.7)'
+    for (const x of [0, width / 2]) context.fillRect(x - 2, 0, 4, height)
+    context.fillStyle = 'rgba(255,255,255,0.2)'
+    for (const x of [0, width / 2]) context.fillRect(x + 2, 0, 2, height)
+    // Éclats le long du bord de l'eau (bas du canevas) et traces noires de défenses.
+    context.fillStyle = 'rgba(40,36,32,0.55)'
+    for (let chip = 0; chip < 16; chip += 1) {
+      const x = random() * width
+      context.beginPath()
+      context.moveTo(x, height)
+      context.lineTo(x + 6 + random() * 10, height)
+      context.lineTo(x + 3 + random() * 5, height - 4 - random() * 8)
+      context.fill()
+    }
+    context.strokeStyle = 'rgba(18,18,18,0.4)'
+    context.lineWidth = 5
+    for (let mark = 0; mark < 5; mark += 1) {
+      const x = random() * width
+      context.beginPath()
+      context.moveTo(x, 20 + random() * 80)
+      context.lineTo(x + 24 + random() * 40, 30 + random() * 70)
+      context.stroke()
+    }
+  })
+}
+
+// Toit de tuiles canal des immeubles de ville (2026-12-16) : 2,4 m sur 2,4 m, seize rangs de 15 cm, tuiles de 30 cm posées en
+// quinconce, chacune avec son ton, son dégradé (claire en haut, ombrée en bas), l'ombre du rang du dessus, quelques tuiles
+// noircies ou couvertes de lichen. Presque neutre : la teinte de chaque toit vient de la couleur des sommets (`roofs`). Le
+// toit de Monaco, jusque-là d'une seule couleur plate, montre ainsi ses tuiles. Dessin de Claude.
+function roofTiles() {
+  const random = seededRandom('tuiles-canal')
+  const noise = createNoise('tuiles-patine')
+  return drawing('tuiles', 512, 512, function* (context, width, height) {
+    const rows = 16
+    const columns = 8
+    const rowHeight = height / rows
+    const tileWidth = width / columns
+    context.fillStyle = '#6a625a'
+    context.fillRect(0, 0, width, height)
+    for (let row = 0; row < rows; row += 1) {
+      for (let column = -1; column <= columns; column += 1) {
+        const x = column * tileWidth + (row % 2) * (tileWidth / 2)
+        const y = row * rowHeight
+        const tone = 0.8 + random() * 0.22 - (random() < 0.06 ? 0.22 : 0)
+        const value = 232 * tone
+        context.fillStyle = `rgb(${Math.round(value)},${Math.round(value - 5)},${Math.round(value - 12)})`
+        context.fillRect(x + 1, y, tileWidth - 1, rowHeight + 1)
+        // Dégradé du rang : le haut est recouvert par le rang du dessus (ombre), le bas dépasse et prend la lumière.
+        const shade = context.createLinearGradient(0, y, 0, y + rowHeight)
+        shade.addColorStop(0, 'rgba(20,12,6,0.42)')
+        shade.addColorStop(0.35, 'rgba(20,12,6,0.05)')
+        shade.addColorStop(1, 'rgba(255,248,236,0.2)')
+        context.fillStyle = shade
+        context.fillRect(x + 1, y, tileWidth - 1, rowHeight)
+        // Galbe de la tuile canal : la gorge au milieu est sombre, les bords relevés clairs.
+        const crown = context.createLinearGradient(x, 0, x + tileWidth, 0)
+        crown.addColorStop(0, 'rgba(255,248,236,0.16)')
+        crown.addColorStop(0.5, 'rgba(20,12,6,0.18)')
+        crown.addColorStop(1, 'rgba(255,248,236,0.12)')
+        context.fillStyle = crown
+        context.fillRect(x + 1, y, tileWidth - 1, rowHeight)
+        context.fillStyle = 'rgba(24,14,8,0.4)'
+        context.fillRect(x, y, 1.6, rowHeight)
+      }
+      if (row % 4 === 3) yield
+    }
+    // Patine : lichen (vert-gris) et suie (brun sombre) en plages douces, plus quelques taches claires de fientes et de chaux.
+    for (let patch = 0; patch < 26; patch += 1) {
+      const x = random() * width
+      const y = random() * height
+      const radius = 14 + random() * 44
+      const lichen = random() < 0.5
+      const blot = context.createRadialGradient(x, y, 0, x, y, radius)
+      blot.addColorStop(0, lichen ? `rgba(96,112,70,${0.16 + random() * 0.2})` : `rgba(36,28,22,${0.16 + random() * 0.18})`)
+      blot.addColorStop(1, 'rgba(40,40,40,0)')
+      tiled(width, (ox, oy) => {
+        context.fillStyle = blot
+        context.save()
+        context.translate(ox, oy)
+        context.fillRect(x - radius, y - radius, radius * 2, radius * 2)
+        context.restore()
+      })
+    }
+    // Voile sale à grande échelle, pour que le motif de tuiles ne se répète pas régulièrement.
+    const image = context.getImageData(0, 0, width, height)
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        const veil = (fbm(noise, (x / width) * 3, (y / height) * 3, 3, 3) - 0.5) * 46
+        const at = (y * width + x) * 4
+        image.data[at] += veil
+        image.data[at + 1] += veil
+        image.data[at + 2] += veil
+      }
+      if (y % 64 === 63) yield
+    }
+    context.putImageData(image, 0, 0)
+  })
+}
+
 // Sol des villes (7 m, GRASS_TILE de drive-terrain.js) : dalles de 0,8 × 0,6 m posées en quinconce, une teinte par
 // dalle, joints sombres, taches d'huile et de pluie, chewing-gums, fissures, une plaque d'égout. Presque blanc : la
 // teinte vient de la couleur des sommets (palette `ground` de la ville). Dessin de Claude.
@@ -1213,28 +1674,30 @@ function pavement() {
     }
     yield
     // Plaque d'égout en fonte (0,7 m) : cercle, nervures, rouille sur le bord.
+    // 2026-12-16 : plus petite (0,5 m) et moins sombre : posée une fois par répétition de 7 m, elle se voyait en semis de points
+    // réguliers vue d'en haut.
     const mx = 300
     const my = 640
-    context.fillStyle = 'rgba(30,26,22,0.6)'
+    context.fillStyle = 'rgba(30,26,22,0.4)'
     context.beginPath()
-    context.arc(mx, my, 56, 0, Math.PI * 2)
+    context.arc(mx, my, 38, 0, Math.PI * 2)
     context.fill()
-    context.fillStyle = '#4a4844'
+    context.fillStyle = '#6a6761'
     context.beginPath()
-    context.arc(mx, my, 51, 0, Math.PI * 2)
+    context.arc(mx, my, 34, 0, Math.PI * 2)
     context.fill()
-    context.strokeStyle = 'rgba(20,20,20,0.6)'
-    context.lineWidth = 3
-    for (let rib = -40; rib <= 40; rib += 10) {
+    context.strokeStyle = 'rgba(30,30,30,0.5)'
+    context.lineWidth = 2.4
+    for (let rib = -26; rib <= 26; rib += 8) {
       context.beginPath()
-      context.moveTo(mx - 44, my + rib)
-      context.lineTo(mx + 44, my + rib)
+      context.moveTo(mx - 29, my + rib)
+      context.lineTo(mx + 29, my + rib)
       context.stroke()
     }
-    context.strokeStyle = 'rgba(122,74,42,0.5)'
-    context.lineWidth = 4
+    context.strokeStyle = 'rgba(122,74,42,0.4)'
+    context.lineWidth = 3
     context.beginPath()
-    context.arc(mx, my, 50, 0, Math.PI * 2)
+    context.arc(mx, my, 33, 0, Math.PI * 2)
     context.stroke()
   })
 }
@@ -1282,6 +1745,7 @@ export const facadeAtlasTexture = (THREE) => atlasTexture(THREE, facadeAtlas())
 export const towerAtlasTexture = (THREE) => atlasTexture(THREE, towerAtlas())
 export const stoneAtlasTexture = (THREE) => atlasTexture(THREE, stoneAtlas())
 export const shopAtlasTexture = (THREE) => atlasTexture(THREE, shopAtlas(), 1)
+export const arcadeAtlasTexture = (THREE) => atlasTexture(THREE, arcadeAtlas(), 1)
 export const ATLAS_SIZE = ATLAS
 
 const once = { repeat: false }
@@ -1293,6 +1757,10 @@ export const pavementTexture = (THREE) => toTexture(THREE, pavement())
 export const tunnelTileTexture = (THREE) => toTexture(THREE, tunnelTiles())
 export const tunnelConcreteTexture = (THREE) => toTexture(THREE, tunnelConcrete())
 export const masonryTexture = (THREE) => toTexture(THREE, masonry())
+export const ashlarTexture = (THREE) => toTexture(THREE, ashlar())
+export const quayTexture = (THREE) => toTexture(THREE, quay())
+export const kerbTexture = (THREE) => toTexture(THREE, kerb())
+export const roofTilesTexture = (THREE) => toTexture(THREE, roofTiles())
 export const leafTexture = (THREE) => toTexture(THREE, leaves(), once)
 export const needleTexture = (THREE) => toTexture(THREE, needles(), once)
 export const fenceTexture = (THREE) => toTexture(THREE, fence())
@@ -1320,7 +1788,7 @@ export const stoneShopTexture = (THREE) => toTexture(THREE, stoneShop())
 
 // Préparation au repos de ces dessins, tranche par tranche : le premier « Conduire » n'a plus à les peindre.
 export function* textureWarmUps() {
-  for (const make of [asphalt, grass, gravel, concrete, masonry, leaves, needles, fence, tyres, contact, facade, shop, tower, water, barrier, stoneFacade, stoneShop, facadeAtlas, towerAtlas, stoneAtlas, shopAtlas, pavement, tunnelTiles, tunnelConcrete]) {
+  for (const make of [asphalt, grass, gravel, concrete, masonry, leaves, needles, fence, tyres, contact, facade, shop, tower, water, barrier, stoneFacade, stoneShop, facadeAtlas, towerAtlas, stoneAtlas, shopAtlas, arcadeAtlas, ashlar, quay, kerb, roofTiles, pavement, tunnelTiles, tunnelConcrete]) {
     yield* make().steps
     yield
   }

@@ -9,7 +9,7 @@ import { PROTECTION_BLOCK, getRocher, protections, streetTrees } from '@/lib/mon
 import { seededRandom } from '@/lib/noise'
 import { getTerrain } from '@/lib/terrain'
 import { createBatch } from './drive-batch'
-import { facadeTexture } from './drive-textures'
+import { facadeAtlasTexture } from './drive-textures'
 
 const REACH = 900 // m : au-delà, arbres et protections ne sont plus dessinés (comme la ville)
 
@@ -172,7 +172,7 @@ function buildRocher(THREE, road, rocher, groundY, group, keep, resources) {
   const random = seededRandom('rocher:vieille-ville')
   const batch = createBatch(THREE)
   const palette = cityPalette(road)
-  const facade = keep(facadeTexture(THREE))
+  const facade = keep(facadeAtlasTexture(THREE)) // 4 × 4 travées toutes différentes (2026-12-16)
   const flat = (x, z, half) => [[-half, -half], [half, -half], [-half, half], [half, half], [0, 0]].every(([a, b]) => height(x + a, z + b) > 48)
   let west = null
   for (let x = bounds.minX; x <= bounds.maxX; x += 24) {
@@ -184,7 +184,7 @@ function buildRocher(THREE, road, rocher, groundY, group, keep, resources) {
       const floors = 3 + Math.floor(random() * 3)
       const h = floors * CITY.bay + 1
       const base = Math.max(groundY(px, pz), water) + height(px, pz) - 1.5
-      batch.box('town', { x: px, y: base, z: pz, rotation: 16 * (Math.PI / 180) + (random() - 0.5) * 0.2 }, { w: 14 + random() * 6, h, d: 10 + random() * 4, y: h / 2 }, new THREE.Color(OLD_TOWN[Math.floor(random() * OLD_TOWN.length)]).lerp(new THREE.Color(palette.walls[0]), 0.1), CITY.bay)
+      batch.box('town', { x: px, y: base, z: pz, rotation: 16 * (Math.PI / 180) + (random() - 0.5) * 0.2 }, { w: 14 + random() * 6, h, d: 10 + random() * 4, y: h / 2 }, new THREE.Color(OLD_TOWN[Math.floor(random() * OLD_TOWN.length)]).lerp(new THREE.Color(palette.walls[0]), 0.1), CITY.bay, [Math.floor(Math.abs(px)) % 4, Math.floor(Math.abs(pz)) % 4])
     }
   }
   if (west) {
