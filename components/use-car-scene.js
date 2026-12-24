@@ -5,6 +5,8 @@ import { CODE_CAR_WHEELS } from '@/lib/car-body'
 import { CAMERA_TARGET, DEFAULT_VIEW, VIEW_TRANSITION_MS, easeOutCubic, lerpPoint, showroomFov } from '@/lib/car-camera'
 import { accentFor, buildCarParts } from '@/lib/car-model'
 import { MODEL_SLOTS, SLOTS, decalPlan } from '@/lib/decals'
+import { perfFlags } from '@/lib/perf'
+import { createPixelBudget } from '@/lib/pixel-budget'
 import { buildCodeCar } from './car-body-mesh'
 import { createDecals, createPainter } from './car-decals'
 import { placeModel } from './car-model-placement'
@@ -133,7 +135,12 @@ function createScene({
     onStatus('unavailable')
     return null
   }
+  // Réglages d'essai (?perf=..., lib/perf.js) : programmes compilés à l'avance, plafond de résolution adaptatif.
+  const perf = perfFlags(window.location.search)
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+  const pixelBudget = perf.has('pixels') ? createPixelBudget(window.devicePixelRatio) : null
+  // Rend le renderer disponible aux outils de mesure (tools/perf/banc.mjs), comme __decorCamera pour la caméra.
+  window.__perfRenderer?.(renderer)
   renderer.shadowMap.enabled = true
   const canvas = renderer.domElement
   canvas.className = 'block h-full w-full'
@@ -377,6 +384,7 @@ ${LIVERY_FRAGMENT_GLSL}`)
     wheels,
     showroom,
     onHud,
+    prepare: perf.has('compile') ? (group) => renderer.compileAsync(group, camera, scene) : null,
     onExit: () => {
       drive.stop()
       resize() // retour au champ de vision du showroom, comme stopDriving (Échap ne passait pas par là)
@@ -417,9 +425,13 @@ ${LIVERY_FRAGMENT_GLSL}`)
   let frame = 0
   let isVisible = true
   let isTabShown = !document.hidden
+  let lastFrame = 0
   function render(now) {
     frame = 0
     if (drive.active) {
+      // Plafond de résolution adaptatif (essai `pixels`) : la durée d'image mesurée ici est celle de la boucle entière.
+      const ratio = pixelBudget?.push(now - lastFrame)
+      if (ratio) renderer.setPixelRatio(ratio)
       drive.update(now)
     } else {
       if (transition) {
@@ -429,6 +441,7 @@ ${LIVERY_FRAGMENT_GLSL}`)
       }
       controls.update()
     }
+    lastFrame = now
     renderer.render(scene, camera)
     schedule()
   }

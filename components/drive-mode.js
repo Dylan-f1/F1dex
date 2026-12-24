@@ -96,10 +96,13 @@ function browserStorage() {
   }
 }
 
-export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, rig, wheels, showroom, onHud, onExit }) {
+// `prepare` (facultatif, essai `?perf=compile`, lib/perf.js) : prépare à l'avance les programmes de dessin d'un groupe, en
+// parallèle du reste ; rend une promesse. Sans lui, c'est le premier rendu qui les compile, d'un bloc.
+export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, rig, wheels, showroom, onHud, onExit, prepare = null }) {
   const fictive = buildDriveTrack({ relief: FICTIVE_RELIEF })
   let road = fictive
   let visuals = null // { group, resources } : la piste affichée, libérée quand on change de circuit
+  let preparing = false // `prepare` n'a pas encore rendu la main : la piste reste cachée, la course n'avance pas
   let state = createDriveState(road)
   let active = false
   let disposed = false
@@ -178,7 +181,7 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
     const guide = buildGuide(THREE, road, resources)
     guide.mesh.visible = showLine
     group.add(sky.group, skyline.group, surfaces.group, guide.mesh, buildings.group, city.group, landmarks.group, harbour.group, tunnel.group, outskirts.group, pits.group, trees.group, monacoV2.group, night.group, waters.group)
-    group.visible = active
+    group.visible = active && !prepare
     scene.add(group)
     return {
       group,
@@ -269,6 +272,30 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
     sun.shadow.map = null
   }
 
+  // La piste affichée devient visible : le garage disparaît (la course commence, voir `update`).
+  function reveal() {
+    for (const object of showroom) object.visible = false
+    visuals.group.visible = true
+    window.__perfMark?.('affichee')
+  }
+
+  // Avec `prepare` : la piste est construite mais cachée ; ses programmes de dessin se compilent en parallèle, et on
+  // l'affiche quand c'est prêt. Le garage reste à l'écran entre-temps (l'ambiance de la course est déjà posée : fond de
+  // la couleur de la brume). Une piste remplacée ou une sortie de conduite pendant l'attente ne montre rien.
+  function beginPrepare() {
+    if (!prepare) return
+    const target = visuals
+    preparing = true
+    const done = () => {
+      if (visuals !== target || disposed) return
+      preparing = false
+      if (active) reveal()
+    }
+    Promise.resolve()
+      .then(() => prepare(target.group))
+      .then(done, done) // une préparation qui échoue n'empêche pas la course : le premier rendu compile alors lui-même
+  }
+
   // Les équipements, le décor et ses dessins se préparent au repos, par petites tranches (quelques millisecondes
   // chacune), pour que ni la page ni le premier « Conduire » ne se figent. Ce qui reste est terminé au clic.
   function warmUp(target) {
@@ -303,6 +330,7 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
     scene.remove(visuals.group)
     for (const resource of visuals.resources) resource.dispose()
     visuals = null
+    preparing = false
   }
 
   // Un meilleur tour n'est comparable qu'au même niveau d'aides.
@@ -617,6 +645,7 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
       applyAmbiance()
       visuals = buildVisuals()
       restart()
+      beginPrepare()
     },
     // Niveau d'aides ('high' | 'normal' | 'off') : en pleine conduite, la course recommence (les temps ne seraient pas comparables).
     setAssist(next) {
@@ -648,12 +677,13 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
     },
     start() {
       if (active) return
+      window.__perfMark?.('start')
       active = true
+      const fresh = !visuals
       visuals ??= buildVisuals()
       newRun()
       releaseInputs()
-      for (const object of showroom) object.visible = false
-      visuals.group.visible = true
+      if (!prepare) reveal()
       controls.enabled = false
       canvas.style.touchAction = 'none'
       enterAtmosphere()
@@ -664,6 +694,12 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
       listen(true)
       audio.start() // appelé depuis le clic « Conduire » : le navigateur autorise le son
       emitHud(0, true)
+      // Avec `prepare` : après l'ambiance de la course (brume, lumières, ombres), qui font partie des programmes à compiler.
+      if (prepare) {
+        if (fresh) beginPrepare()
+        else if (!preparing) reveal() // piste déjà préparée à une conduite précédente (sinon `beginPrepare` l'affichera)
+      }
+      window.__perfMark?.('start-fin')
     },
     stop() {
       if (!active) return
@@ -693,6 +729,11 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
     },
     // Appelé à chaque image tant que la conduite est active.
     update(now) {
+      // Piste en préparation (`prepare`) : la course n'avance pas, la caméra reste posée derrière la voiture.
+      if (preparing) {
+        lastTime = null
+        return
+      }
       const dt = lastTime === null ? 0 : (now - lastTime) / 1000
       lastTime = now
       const input = currentInput()
