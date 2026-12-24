@@ -9,7 +9,8 @@ import { DEFAULT_VIEW } from '@/lib/car-camera'
 import { engineLoops } from '@/lib/engine-loop'
 import { loadBest, saveBest } from '@/lib/best-laps'
 import { ASSISTS, DEFAULT_ASSIST } from '@/lib/car-physics'
-import { DRIVE, buildDriveTrack, chooseNextTyre, createDriveState, groundUnder, pointAt, raceStints, stepDrive, tyreAge } from '@/lib/car-drive'
+import { DRIVE, buildDriveTrack, chooseNextTyre, createDriveState, groundUnder, pointAt, raceStints, tyreAge } from '@/lib/car-drive'
+import { pasConduite } from '@/lib/conduite-rust'
 import { getFeatures } from '@/lib/circuit-features'
 import { circuitOptions, decorTrial } from '@/lib/circuit-setting'
 import { monacoTrial } from '@/lib/monaco-v2'
@@ -101,6 +102,9 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
   let road = fictive
   let visuals = null // { group, resources } : la piste affichée, libérée quand on change de circuit
   let state = createDriveState(road)
+  // Pas de simulation : le JS de lib/car-drive.js (défaut), ou le noyau Rust avec `?moteur=rust` (lib/conduite-rust.js).
+  let step = null
+  let stepRoad = null
   let active = false
   let disposed = false
   let lastTime = null
@@ -696,7 +700,11 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
       const dt = lastTime === null ? 0 : (now - lastTime) / 1000
       lastTime = now
       const input = currentInput()
-      state = stepDrive(road, state, input, dt)
+      if (stepRoad !== road) {
+        step = pasConduite(road)
+        stepRoad = road
+      }
+      state = step(state, input, dt)
       saveNewBest()
       const frameTime = Math.min(dt, DRIVE.maxStep)
       tyreMenu = canChooseTyre() ? Math.max(0, tyreMenu - frameTime) : 0 // sorti de la voie des stands, le choix se ferme
