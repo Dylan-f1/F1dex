@@ -5,11 +5,12 @@
 // Rust, puis à chaque image transmet la caméra et ce qui bouge. Les immeubles de rue font exception : Rust les
 // construit lui-même, à partir des mêmes emprises et des mêmes teintes.
 //
-// `?rendu=rust` WebGPU, ou WebGL2 s'il manque ; `?rendu=rust-webgl` force WebGL2 ; `?rendu=js` garde three.js et
-// donne seulement les mesures. Dans les trois cas `window.__rendu` sert aux bancs d'essai (engine/scripts).
+// `?rendu=rust` demande WebGPU ; sans lui, three.js continue et rien n'est téléchargé. `?rendu=js` garde three.js et donne
+// seulement les mesures. Dans les deux cas `window.__rendu` sert aux bancs d'essai (engine/scripts).
 
 import { offsetPoint, indexAt } from '@/lib/drive-track'
 import { CLASSE, ECARTES, cadrage, classer, oublis } from '@/lib/rendu-scene'
+import { lireEssais, lumiereEssai } from '@/lib/rendu-essais'
 import { TUNNEL, getTunnel } from '@/lib/tunnel'
 import { createBatch } from './drive-batch'
 import { drawingName } from './drive-textures'
@@ -23,16 +24,18 @@ const SEPARE = 16
 const MARGE_PLAN = 260 // m autour du circuit : occlusion et ombre de la ville
 const ATTENTE_MAX = 6000 // ms sans image de Rust avant de laisser three.js dessiner
 const STABLE = 24 // images sans changement avant de lire la scène (logos et modèles arrivent après coup)
+const BATIS = ['reperes', 'stands'] // groupes dont les instances (modèles Sculta) sont des bâtiments, pas des arbres
 const TAILLES = {
-  // `scene` : ombre de la ville, ombre proche, ombre de la voiture, plan vu de dessus, ciel
-  fin: { matieres: 1024, scene: [4096, 2048, 512, 1024, 1024, 512] },
-  tactile: { matieres: 512, scene: [2048, 1024, 512, 512, 512, 256] },
+  // `matieres` : asphalte (vu de tout près), puis les autres ; `scene` : ombre de la ville, ombre proche, ombre de la voiture,
+  // plan vu de dessus, ciel
+  fin: { matieres: [1024, 512], scene: [2944, 2048, 512, 1024, 1024, 512] },
+  tactile: { matieres: [512, 512], scene: [1664, 1024, 512, 512, 512, 256] },
 }
 const tailles = () => (window.matchMedia?.('(pointer: coarse)').matches ? TAILLES.tactile : TAILLES.fin)
 
 export function renduDemande(search) {
   const voulu = new URLSearchParams(search ?? '').get('rendu')
-  return ['rust', 'rust-webgl', 'js'].includes(voulu) ? voulu : null
+  return ['rust', 'js'].includes(voulu) ? voulu : null
 }
 
 let chargement = null
@@ -45,8 +48,45 @@ function chargerMoteur() {
   return chargement
 }
 
+// Compile les programmes de la carte graphique à côté de la page. wgpu les demande un par un avec `createRenderPipeline`, qui
+// fige la carte (et la page) le temps de chaque compilation. Un premier passage note donc ce qu'il demande, sans rien créer ; le
+// navigateur les compile ensemble ; le second passage, identique, les reçoit prêts. La fonction du navigateur n'est remplacée que
+// pendant ces deux appels, qui ne rendent jamais la main.
+async function compilerEnsemble(ouverture, tailles) {
+  const { prototype } = window.GPUDevice
+  const { createRenderPipeline } = prototype
+  const pendant = (remplacante, appel) => {
+    prototype.createRenderPipeline = remplacante
+    try {
+      return appel()
+    } finally {
+      prototype.createRenderPipeline = createRenderPipeline
+    }
+  }
+  const demandes = []
+  pendant(function (description) {
+    demandes.push(this.createRenderPipelineAsync(description))
+    return {} // jamais utilisé : l'inventaire oublie ce qu'il crée
+  }, () => ouverture.inventaire())
+  const prets = await Promise.all(demandes)
+  let rang = 0
+  return pendant(function (description) {
+    const pret = prets[rang]
+    rang += 1
+    return pret ?? createRenderPipeline.call(this, description)
+  }, () => ouverture.terminer(...tailles))
+}
+
 // Réglages de lumière : couleurs de lib/ambiance.js, forces propres à ce rendu (unités libres, exposition à la fin).
-function lumieres(THREE, { ambiance, sun }, plan, hauteurs) {
+function lumieres(THREE, { ambiance: reelle, sun: vrai }, plan, hauteurs, essai) {
+  // Variante à l'essai (lib/rendu-essais.js) : `v` est vide sans réglage, et tout garde sa valeur.
+  const v = lumiereEssai(essai, reelle.night)
+  const ambiance = { ...reelle, sky: { ...reelle.sky, ...v.ciel }, fog: { ...reelle.fog, ...(v.brume && { colour: v.brume }) } }
+  const incline = (angle) => {
+    const plat = Math.cos(angle) / Math.hypot(vrai.x, vrai.z)
+    return { x: vrai.x * plat, y: Math.sin(angle), z: vrai.z * plat }
+  }
+  const sun = v.hauteur ? incline((v.hauteur * Math.PI) / 180) : vrai
   const lin = (hex, force = 1) => {
     const c = new THREE.Color(hex)
     return [c.r * force, c.g * force, c.b * force]
@@ -56,25 +96,36 @@ function lumieres(THREE, { ambiance, sun }, plan, hauteurs) {
   // Nuit d'un circuit (NIGHT de lib/ambiance.js) : projecteurs moins forts, et des façades qui renvoient la couleur de la nuit au
   // lieu du beige d'une rue au soleil (ombres brunes sinon). Jugé sur captures à côté de three.js.
   // Gris bleutés plus neutres que `ambient.sky` : le passage aux couleurs d'écran (`tons`) force la saturation.
-  const [soleil, haut, rebond] = ambiance.night
+  let [soleil, haut, rebond] = ambiance.night
     ? [2.0 * fort, lin('#454c5a', 1.1), lin('#4a4e56')]
     : [3.3 * fort, lin(ambiance.ambient.sky, 0.85), lin('#cdb592', 0.34 * (0.35 + 0.65 * fort))]
+  let astre = ambiance.sun.colour
+  if (v.soleil) [astre, soleil] = [v.soleil[0], v.soleil[1] * (ambiance.night ? 1 : fort)]
+  if (v.haut) haut = lin(...v.haut)
+  if (v.rebond) rebond = lin(...v.rebond)
+  // Tunnel : ciel et appoint du jeu, à la force choisie par Dylan (TUNNEL.dark). 0.68 : accordé sur captures à celui de three.js.
+  const [voile, appoint] = [lin(ambiance.ambient.sky, ambiance.ambient.intensity), lin('#dfe7f5', ambiance.fill * 0.6)]
+  const jour = voile.map((x, i) => x + appoint[i])
+  const gris = (jour[0] + jour[1] + jour[2]) / 3 // à moitié neutre : `tons` force la saturation
+  const tunnel = jour.map((x) => ((x + gris) / 2) * TUNNEL.dark.light * 0.68)
   return {
     exposition: 1.1,
     lumiere: new Float32Array([
       sun.x, sun.y, sun.z, 0.95,
-      ...lin(ambiance.sun.colour, soleil), ciel.disc ?? 1,
+      ...lin(astre, soleil), ciel.disc ?? 1,
       ...haut, 0,
       ...lin(ciel.horizon, 0.8), 0,
       ...rebond, 0,
-      ...lin('#ffe9cf', 0.4), 0,
+      ...tunnel, 0,
       ...lin(ambiance.fog.colour, 0.95), 1.05 / ambiance.fog.far,
       ...plan,
       ...hauteurs, 0, 0,
+      essai.usure ?? 0, essai.piste ?? 0, essai.facades ?? 0, 0,
+      ...(v.douceur ?? [1, 1]), v.reste ?? 0, 0,
     ]),
     ciel: new Float32Array([
       sun.x, sun.y, sun.z, ciel.coverage,
-      ...lin(ambiance.sun.colour), ciel.glow,
+      ...lin(astre), ciel.glow,
       ...lin(ciel.zenith, 1.45), 0,
       ...lin(ciel.horizon, 1.1), 0,
       ...lin(ciel.cloud), 0,
@@ -116,6 +167,18 @@ function bordsTunnel(road) {
   return new Float32Array(bords)
 }
 
+// Empreinte d'une image, tous ses points compris (deux sommes indépendantes).
+function signature(octets) {
+  const mots = new Uint32Array(octets.buffer, octets.byteOffset, octets.byteLength >> 2)
+  let a = 0
+  let b = 1
+  for (let i = 0; i < mots.length; i += 1) {
+    a = Math.imul(a ^ mots[i], 0x01000193)
+    b = (Math.imul(b, 31) + mots[i]) | 0
+  }
+  return `${a}:${b}`
+}
+
 // Nombres d'un attribut à la suite, quels que soient son rangement et son type.
 function aplatir(attribut, taille) {
   if (!attribut) return new Float32Array(0)
@@ -128,10 +191,12 @@ function aplatir(attribut, taille) {
 // Lit toute la scène et la confie au moteur. Renvoie de quoi la suivre image par image.
 function envoyer({ THREE, rendu, rig, decor, livree }) {
   const { road, parties, ambiance, group, rues } = decor
+  const essai = lireEssais(window.location.search)
   const dessinDe = (map) => (map ? drawingName(map.image) : null)
   const brouillon = document.createElement('canvas')
   const pinceau = brouillon.getContext('2d', { willReadFrequently: true })
   const textures = new Map()
+  const parContenu = new Map()
   const matieres = new Map()
   const mailles = new Map()
   const suivis = [] // matières dont la couleur peut changer en roulant
@@ -165,8 +230,14 @@ function envoyer({ THREE, rendu, rig, decor, livree }) {
   function texture(source, objet) {
     const { image } = source
     if (!textures.has(image)) {
-      const id = rendu.texture(image.width, image.height, pixels(source), source.wrapS === THREE.RepeatWrapping)
-      textures.set(image, { id, source, version: source.version, objets: [] })
+      const points = pixels(source)
+      const repete = source.wrapS === THREE.RepeatWrapping
+      // La nuit, le jeu redessine les mêmes fenêtres allumées pour chaque matière : une seule image suffit à la carte graphique.
+      const cle = `${image.width}x${image.height}|${repete}|${signature(points)}`
+      const pareille = parContenu.get(cle)
+      const id = pareille ?? rendu.texture(image.width, image.height, points, repete)
+      parContenu.set(cle, id)
+      textures.set(image, { id, source, version: source.version, objets: [], copie: pareille !== undefined })
     }
     const connue = textures.get(image)
     connue.objets.push(objet)
@@ -175,13 +246,20 @@ function envoyer({ THREE, rendu, rig, decor, livree }) {
 
   function valeurs(m, c) {
     const v = new Float32Array(40)
-    const propre = c.classe === CLASSE.simple || c.classe === CLASSE.nu
+    const propre = c.classe === CLASSE.simple || c.classe === CLASSE.nu || c.classe === CLASSE.halo
     if (propre) v.set([m.color.r, m.color.g, m.color.b, m.transparent ? m.opacity : 1])
     else v.set([1, 1, 1, 1])
     if (m.emissive) v.set([m.emissive.r, m.emissive.g, m.emissive.b].map((x) => x * m.emissiveIntensity), 4)
+    if (m.emissiveMap && ambiance.night && essai.nuit?.fenetres) essai.nuit.fenetres.forEach((force, i) => { v[4 + i] *= force })
     v[7] = m.alphaTest
-    v.set([m.roughness ?? 1, m.metalness ?? 0, c.decalage ?? 0, c.couche ?? -1, c.uv ? 1 : 0, c.uv || 1, m.map ? 1 : 0], 8)
+    v.set([m.roughness ?? 1, m.metalness ?? 0, c.decalage ?? 0, c.couche ?? -1, c.uv ? 1 : 0, c.uv || 1, m.map ? 1 : 0, c.tourne ? 1 : 0], 8)
     v.set([...cadrage(m.map), ...cadrage(m.emissiveMap)], 16)
+    if (c.classe === CLASSE.halo) { // fondu dans la brume du jeu, comme three.js
+      if (essai.nuit?.halo?.teinte) v.set(new THREE.Color(essai.nuit.halo.teinte).toArray())
+      const { colour, near, far } = ambiance.fog
+      v.set(new THREE.Color(colour).toArray(), 4)
+      v.set([near, far], 20)
+    }
     if (c.classe === CLASSE.voiture) {
       const u = livree
       ;[u.uLiveryBase, u.uLiveryWing, u.uLiveryTrim, u.uLiverySpine].forEach(({ value }, i) => v.set([value.r, value.g, value.b, 0], 16 + i * 4))
@@ -194,10 +272,10 @@ function envoyer({ THREE, rendu, rig, decor, livree }) {
   function matiere(m, c, ordre) {
     if (c.montagne) c.decalage = -1
     const v = valeurs(m, c)
-    const aTexture = m.map && (c.classe === CLASSE.simple || c.classe === CLASSE.nu || c.classe === CLASSE.voiture)
+    const reunie = !A_PART.includes(c.classe)
+    const aTexture = m.map && !reunie
     if (!aTexture) v[14] = 0
     // Les murs et sols portent rugosité et métal dans leurs sommets : ils partagent la même matière.
-    const reunie = ![CLASSE.simple, CLASSE.nu, CLASSE.voiture].includes(c.classe)
     if (reunie) {
       v.set([0.9, 0], 8)
       v.set([1, 1, 0, 0], 16)
@@ -237,6 +315,7 @@ function envoyer({ THREE, rendu, rig, decor, livree }) {
   function objet(mesh, partie, petit = false) {
     const m = mesh.material
     const genre = `${partie}|${mesh.type}`
+    if (mesh.isPoints && m.sizeAttenuation && m.blending === THREE.AdditiveBlending) return halo(mesh, partie)
     if ((!mesh.isMesh && m && !Object.hasOwn(ECARTES, genre)) || Array.isArray(m)) signaler(`${genre} : non dessiné`)
     if (!mesh.isMesh || Array.isArray(m) || !mesh.geometry.attributes.position?.count || !m.visible) return
     if (partie === 'ciel' && mesh.renderOrder === -3) return // le dôme : Rust peint son propre ciel
@@ -252,7 +331,7 @@ function envoyer({ THREE, rendu, rig, decor, livree }) {
     const decoupe = m.alphaTest > 0 || m.transparent
     const lointain = partie === 'abords' && c.classe === CLASSE.facade
     let drapeaux = (mobile ? MOBILE : 0) | (mesh.castShadow || lointain ? OMBRE : 0) | (c.sol ? SOL : 0) | (separee ? SEPARE : 0)
-    if (!mobile && !decoupe && !petit && m.name !== 'feuillage' && ((mesh.castShadow && !separee) || lointain)) drapeaux |= HAUT
+    if (!mobile && !decoupe && !petit && m.name !== 'feuillage' && ((mesh.castShadow && (!separee || BATIS.includes(partie))) || lointain)) drapeaux |= HAUT
     mesh.updateWorldMatrix(true, false)
     let matrices = new Float32Array(mesh.matrixWorld.elements)
     let teintes = new Float32Array(0)
@@ -269,6 +348,23 @@ function envoyer({ THREE, rendu, rig, decor, livree }) {
     if (mobile) mobiles.push({ mesh, numero, partie, derniere: matrices, version: -1, couleurs: -1 })
   }
 
+  // Nuage de points lumineux (halo des projecteurs) : un carré de `size` m par point, tourné vers l'œil par le shader.
+  function halo(points, partie) {
+    const { material: m, geometry } = points
+    const c = classer(m, { partie })
+    noter(partie, m, dessinDe(m.map), c)
+    const { id } = matiere(m, c, points.renderOrder)
+    const d = (m.size / 2) * (essai.nuit?.halo?.taille ?? 1)
+    const g = rendu.maillage(new Float32Array([-d, -d, 0, d, -d, 0, d, d, 0, -d, d, 0]), new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]), new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), new Float32Array(0), new Uint32Array([0, 1, 2, 0, 2, 3]), blanc, 0, 0)
+    const lieux = geometry.attributes.position
+    const pose = new THREE.Matrix4()
+    const matrices = new Float32Array(lieux.count * 16)
+    points.updateWorldMatrix(true, false)
+    for (let i = 0; i < lieux.count; i += 1) pose.makeTranslation(new THREE.Vector3().fromBufferAttribute(lieux, i).applyMatrix4(points.matrixWorld)).toArray(matrices, i * 16)
+    rendu.objet(g, id, SEPARE, 0, matrices, new Float32Array(0))
+    objets.push(points)
+  }
+
   const ville = immeubles(rues)
   for (const oubli of oublis(group.children, parties)) signaler(`groupe « ${oubli} » absent de PARTIES`)
   const autres = group.children.filter((enfant) => !Object.values(parties).includes(enfant))
@@ -280,11 +376,13 @@ function envoyer({ THREE, rendu, rig, decor, livree }) {
   bas = (road.relief?.min ?? 0) - 12
   for (let i = 0; ville && i < ville.length; i += 16) haut = Math.max(haut, ville[i + 7] + ville[i + 5] * 3.2 + 8)
   const plan = [minX - MARGE_PLAN, minZ - MARGE_PLAN, maxX - minX + 2 * MARGE_PLAN, maxZ - minZ + 2 * MARGE_PLAN]
-  const { lumiere, ciel, exposition } = lumieres(THREE, { ambiance, sun: decor.sun }, plan, [bas, haut])
+  const { lumiere, ciel, exposition } = lumieres(THREE, { ambiance, sun: decor.sun }, plan, [bas, haut], essai)
   rendu.finir(ville ?? new Float32Array(0), bordsTunnel(road), lumiere, ciel, new Uint32Array(tailles().scene))
-  return { objets, mobiles, suivis, textures: [...textures.values()], pixels, placer, valeurs, exposition, manques, recensement: Object.fromEntries(recensement), immeubles: ville ? ville.length / 16 : 0, visibles: new Uint8Array(objets.length) }
+  return { objets, mobiles, suivis, images: [...textures.values()].filter(({ copie }) => !copie).map(({ source }) => `${drawingName(source.image) ?? '?'} ${source.image.width}x${source.image.height}`), textures: [...textures.values()], pixels, placer, valeurs, exposition, manques, recensement: Object.fromEntries(recensement), immeubles: ville ? ville.length / 16 : 0, visibles: new Uint8Array(objets.length) }
 }
 
+// Classes dont la couleur et la texture viennent de leur propre matière ; les autres sont réunies dans les sommets.
+const A_PART = [CLASSE.simple, CLASSE.nu, CLASSE.voiture, CLASSE.halo]
 const NOMS = Object.fromEntries(Object.entries(CLASSE).map(([nom, numero]) => [numero, nom]))
 const IDENTITE = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 
@@ -354,6 +452,8 @@ export function creerPont({ THREE, mode, container, renderer, scene, rig, camera
   // la page (le navigateur compile dans un autre processus), three.js continue d'afficher.
   async function preparer() {
     const debut = performance.now()
+    // Avant tout téléchargement : pas de carte utilisable, pas de moteur, et three.js continue sans attendre.
+    if (!(await navigator.gpu?.requestAdapter())) throw new Error('WebGPU absent')
     const moteur = await chargerMoteur()
     const charge = performance.now()
     canevas = document.createElement('canvas')
@@ -363,7 +463,8 @@ export function creerPont({ THREE, mode, container, renderer, scene, rig, camera
     container.style.position = 'relative'
     container.appendChild(canevas)
     mesurer()
-    const ouvert = await moteur.creer(canevas, mode === 'rust-webgl', new URLSearchParams(window.location.search).has('mesure'), tailles().matieres)
+    const ouverture = await moteur.ouvrir(canevas, new URLSearchParams(window.location.search).has('mesure'))
+    const ouvert = await compilerEnsemble(ouverture, tailles().matieres)
     if (libre) return ouvert.free()
     rendu = ouvert
     mesures.preparation = { wasm: Math.round(charge - debut), carte: Math.round(performance.now() - charge) }
@@ -377,8 +478,8 @@ export function creerPont({ THREE, mode, container, renderer, scene, rig, camera
       decorLu = drive.decor()
       if (suivi) rendu.recommencer()
       suivi = envoyer({ THREE, rendu, rig, decor: decorLu, livree })
-      const { manques, recensement, immeubles: batis } = suivi
-      Object.assign(mesures, { moteur: rendu.moteur, lectures: (mesures.lectures ?? 0) + 1, manques, recensement, immeubles: batis, objets: suivi.objets.length })
+      const { manques, recensement, immeubles: batis, images } = suivi
+      Object.assign(mesures, { moteur: rendu.moteur, lectures: (mesures.lectures ?? 0) + 1, manques, recensement, images, immeubles: batis, objets: suivi.objets.length })
       ouvertA = performance.now()
       mesures.preparation.scene = Math.round(ouvertA - debut)
       etat = 'pret'
@@ -513,6 +614,7 @@ export function creerPont({ THREE, mode, container, renderer, scene, rig, camera
   }
 }
 const blancVide = new Float32Array(0)
+const GENRES = ['matieres', 'ombres', 'cartes', 'images', 'maillages', 'ecran'] // mémoire en Mo, ordre de `Genre` (gpu.rs)
 
 // Mesures, pour les bancs d'essai : `window.__rendu`. Les mêmes pour three.js et pour Rust : intervalle entre images,
 // temps passé dans l'appel de dessin (processeur) et durée de l'image sur la carte graphique.
@@ -535,16 +637,16 @@ function creerReleve({ renderer, drive, mesures, rendu }) {
   const comptes = () => {
     const r = mesures.moteur !== 'three.js' && rendu()
     if (!r) return { appels: renderer.info.render.calls, triangles: renderer.info.render.triangles, textures: renderer.info.memory.textures, geometries: renderer.info.memory.geometries }
-    const [appels, triangles, appelsOmbre, ombresRefaites, lots, variantes, trianglesEnTout, octets] = r.comptes()
-    return { appels: appels + appelsOmbre, parClasse: [...r.appels_par_classe()].join(), triangles, appelsOmbre, ombresRefaites, lots, variantes, trianglesEnTout, octets }
+    const [appels, triangles, appelsOmbre, ombresRefaites, lots, variantes, trianglesEnTout, octets, ...genres] = r.comptes()
+    return { appels: appels + appelsOmbre, parClasse: [...r.appels_par_classe()].join(), triangles, appelsOmbre, ombresRefaites, lots, variantes, trianglesEnTout, octets, parGenre: Object.fromEntries(GENRES.map((genre, i) => [genre, Math.round(genres[i] / 1e5) / 10])) }
   }
 
   window.__rendu = {
     mesures,
     comptes,
-    // Pose la voiture à l'abscisse `s` (m depuis la ligne) et l'y laisse ; null la rend au joueur.
-    poser(s) {
-      rail = s === null ? null : { s, v: 0, debut: null }
+    // Pose la voiture à l'abscisse `s` (m depuis la ligne), à `ecart` m de l'axe, et l'y laisse ; null la rend au joueur.
+    poser(s, ecart = 0) {
+      rail = s === null ? null : { s, v: 0, ecart, debut: null }
     },
     // Trajet imposé, identique pour les deux moteurs : de `s` à la vitesse `v` (m/s) pendant `duree` secondes.
     trajet: ({ s, v, duree }) =>
@@ -559,7 +661,7 @@ function creerReleve({ renderer, drive, mesures, rendu }) {
     avant(now) {
       if (!rail || !drive.active) return
       rail.debut ??= now
-      drive.poser(rail.s + (rail.v * (now - rail.debut)) / 1000, rail.v)
+      drive.poser(rail.s + (rail.v * (now - rail.debut)) / 1000, rail.v, rail.ecart)
     },
     chronometrer(dessin) {
       if (!minuterie || !serie) return dessin()

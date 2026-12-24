@@ -4,18 +4,13 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.87"
 publish = false
-description = "Prototype : dessin de SpeedTrack Paddock en Rust (wgpu → WASM, WebGPU avec repli WebGL2), derrière ?rendu=rust"
+description = "Prototype : dessin de SpeedTrack Paddock en Rust (wgpu → WASM, WebGPU), derrière ?rendu=rust"
 
 # Espace de travail vide : crate indépendante d'engine/ (natif) et d'engine/noyau/ (calcul).
 [workspace]
 
 [lib]
 crate-type = ["cdylib", "rlib"]
-
-[features]
-default = ["repli-webgl"]
-# Repli WebGL2 : embarque wgpu-core et naga (traduction des shaders en GLSL), l'essentiel du poids du binaire.
-repli-webgl = ["wgpu/webgl"]
 
 [dependencies]
 # Version exacte : l'outil wasm-bindgen-cli doit avoir la même (comme engine/noyau).

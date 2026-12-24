@@ -142,7 +142,7 @@ export function buildPit(THREE, road, resources) {
   stripe(boxFrom, boxTo, boxFar, 0.2, yellow)
 
   // ---------------------------------------------------------------- Muret
-  const wallMaterial = material({ map: concrete, roughness: 0.85 })
+  const wallMaterial = material({ name: 'muret', map: concrete, roughness: 0.85 }) // nom lu par lib/rendu-scene.js
   const stone = colour('#d3d4d0')
   const red = colour('#c8241b')
   // Garages entre la piste et la voie : pas de muret (les garages en tiennent lieu), mais un mur bas côté port, là

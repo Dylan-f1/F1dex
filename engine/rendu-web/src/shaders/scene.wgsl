@@ -2,7 +2,7 @@
 override CLASSE: u32 = 0u;
 override DECOUPE: bool = false; // bords en transparence (feuillage, grillage, ferronnerie)
 const SIMPLE = 0u; const ROUTE = 1u; const SOL = 2u; const VIBREUR = 3u; const GLISSIERE = 4u; const MUR = 5u;
-const FACADE = 6u; const REZ = 7u; const TOIT = 8u; const VOITURE = 9u; const NU = 10u; const EAU = 11u; const FER = 12u;
+const FACADE = 6u; const REZ = 7u; const TOIT = 8u; const VOITURE = 9u; const NU = 10u; const EAU = 11u; const FER = 12u; const HALO = 15u;
 
 struct Image {
   vue_proj: mat4x4<f32>,
@@ -16,18 +16,24 @@ struct Image {
   ciel_haut: vec4<f32>,       // lumière d'ambiance venant du haut
   ciel_bas: vec4<f32>,        // et de l'horizon
   rebond: vec4<f32>,          // lumière renvoyée par les façades et le sol au soleil
-  lampes: vec4<f32>,          // sous la voûte du tunnel
+  lampes: vec4<f32>,          // lumière sous la voûte du tunnel
   brume: vec4<f32>,           // couleur ; w : densité
   plan: vec4<f32>,            // origine et taille (m) des cartes vues de dessus
-  texel: vec4<f32>,           // taille d'un point des trois cartes d'ombre (en uv)
+  texel: vec4<f32>,           // taille d'un point des trois cartes d'ombre (en uv) ; w : en hauteur pour la première
+  essai: vec4<f32>,           // variantes à départager (lib/rendu-essais.js) : usure, piste, façades ; 0 : aucune
+  bord_ombre: vec4<f32>,      // largeur du bord des ombres, de près et de loin (1 : net) ; z : lumière gardée dans l'ombre
 }
+fn essai_usure() -> u32 { return u32(image.essai.x); }
+fn essai_piste() -> u32 { return u32(image.essai.y); }
+fn essai_facades() -> u32 { return u32(image.essai.z); }
+fn gris(c: vec3<f32>) -> f32 { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 @group(0) @binding(0) var<uniform> image: Image;
 @group(0) @binding(1) var carte_loin: texture_depth_2d;
 @group(0) @binding(2) var carte_pres: texture_depth_2d;
 @group(0) @binding(3) var carte_auto: texture_depth_2d;
 @group(0) @binding(4) var compare: sampler_comparison;
 @group(0) @binding(5) var occlusion: texture_2d<f32>;
-@group(0) @binding(6) var hauts: texture_2d<f32>;   // r : dessus de la ville, g : zone du tunnel
+@group(0) @binding(6) var hauts: texture_2d<f32>;   // r : ce qui couvre (couverture.wgsl), g : zone du tunnel
 @group(0) @binding(7) var sols: texture_2d<f32>;
 @group(0) @binding(8) var ciel: texture_2d<f32>;
 @group(0) @binding(9) var couches: texture_2d_array<f32>;
@@ -36,11 +42,14 @@ struct Image {
 @group(0) @binding(12) var lisse: sampler;          // bord fixe
 @group(0) @binding(13) var tour: sampler;           // ciel : répété en azimut
 
+@group(0) @binding(14) var route_couleur: texture_2d<f32>; // l'asphalte, plus fin que les autres matières
+@group(0) @binding(15) var route_relief: texture_2d<f32>;
+
 struct Matiere {
   couleur: vec4<f32>,         // w : opacité
   emission: vec4<f32>,        // w : seuil de découpe
   reglage: vec4<f32>,         // rugosité, métal, rang de décalage, couche (-1 : aucune)
-  options: vec4<f32>,         // x : 1 = uv du maillage, 0 = repère monde ; y : m par unité d'uv ; z : texture présente
+  options: vec4<f32>,         // x : 1 = uv du maillage, 0 = repère monde ; y : m par unité d'uv ; z : texture présente ; w : 1 = u et v échangés
   livree: array<vec4<f32>, 4>, // hors voiture : [0] répétition et décalage du dessin, [1] ceux de la lueur
   boite_min: vec4<f32>,
   boite_taille: vec4<f32>,
@@ -79,8 +88,13 @@ struct Sortie {
   var c = image.vue_proj * vec4(p, 1.0);
   c.z *= 1.0 + matiere.reglage.z * 0.00003; // profondeur inversée : multiplier rapproche
   if (CLASSE == NU && matiere.reglage.z < 0.0) { c.z = c.w * 0.0000001; } // montagnes : derrière tout, devant le ciel
+  if (CLASSE == HALO) { // disque face à l'œil, en mètres : la même taille à l'écran qu'un THREE.Points
+    let m = transpose(image.vue_proj);
+    let centre = image.vue_proj * vec4(e.m0.w, e.m1.w, e.m2.w, 1.0);
+    c = centre + vec4(e.position.x * length(m[0].xyz) / length(m[1].xyz), e.position.y, 0.0, 0.0);
+  }
   s.position = c;
-  s.p = p;
+  s.p = select(p, vec3(e.m0.w, e.m1.w, e.m2.w), CLASSE == HALO);
   s.n = vec3(dot(cross(e.m1.xyz, e.m2.xyz), n), dot(cross(e.m2.xyz, e.m0.xyz), n), dot(cross(e.m0.xyz, e.m1.xyz), n));
   s.uv = e.uv;
   s.couleur = e.couleur.rgb * e.couleur.rgb * 2.0 * e.teinte.rgb;
@@ -92,9 +106,11 @@ struct Sortie {
 
 // --- Outils
 struct Surface { c: vec3<f32>, n: vec3<f32>, rugosite: f32, metal: f32, creux: f32, soleil: f32, emission: vec3<f32>, alpha: f32 }
-fn couche_a(uv: vec2<f32>, i: i32) -> vec4<f32> { let t = textureSample(couches, net, uv, i); return vec4(t.rgb * t.rgb, t.a); }
-fn couche_n(uv: vec2<f32>, i: i32) -> vec4<f32> { return textureSample(reliefs, net, uv, i); }
-fn bruits(p: vec2<f32>) -> vec4<f32> { return textureSample(couches, net, p, 14); } // valeurs brutes, 0-1
+// Les tableaux commencent à la couche 1 : la 0 est l'asphalte (route_a, route_relief) ; le relief de la 15 est à la place de la 14.
+fn couche_a(uv: vec2<f32>, i: i32) -> vec4<f32> { let t = textureSample(couches, net, uv, i - 1); return vec4(t.rgb * t.rgb, t.a); }
+fn couche_n(uv: vec2<f32>, i: i32) -> vec4<f32> { return textureSample(reliefs, net, uv, min(i, 14) - 1); }
+fn route_a(uv: vec2<f32>) -> vec4<f32> { let t = textureSample(route_couleur, net, uv); return vec4(t.rgb * t.rgb, t.a); }
+fn bruits(p: vec2<f32>) -> vec4<f32> { return textureSample(couches, net, p, 13); } // valeurs brutes, 0-1
 fn incliner(t: vec3<f32>, b: vec3<f32>, n: vec3<f32>, r: vec4<f32>, force: f32) -> vec3<f32> {
   let q = (r.xy * 2.0 - 1.0) * force;
   return normalize(t * q.x + b * q.y + n);
@@ -111,12 +127,21 @@ fn repere(p: vec3<f32>, n: vec3<f32>, uv: vec2<f32>) -> mat3x3<f32> {
 fn rayure(x: f32, l: f32) -> f32 { let f = fwidth(x); return 1.0 - smoothstep(l - f * 0.5, l + f, abs(x)); }
 
 // --- Lumière
-fn pcf(carte: texture_depth_2d, uv: vec2<f32>, z: f32, t: f32) -> f32 {
+fn pcf(carte: texture_depth_2d, uv: vec2<f32>, z: f32, t: vec2<f32>) -> f32 {
   var s = textureSampleCompareLevel(carte, compare, uv + vec2(-0.6, -1.3) * t, z);
   s += textureSampleCompareLevel(carte, compare, uv + vec2(1.3, -0.6) * t, z);
   s += textureSampleCompareLevel(carte, compare, uv + vec2(0.6, 1.3) * t, z);
   s += textureSampleCompareLevel(carte, compare, uv + vec2(-1.3, 0.6) * t, z);
   return s * 0.25;
+}
+// Bord large : seize lectures régulières au lieu de quatre (à l'essai seulement).
+fn pcf_large(carte: texture_depth_2d, uv: vec2<f32>, z: f32, t: vec2<f32>, large: f32) -> f32 {
+  if (large <= 1.0) { return pcf(carte, uv, z, t); }
+  var s = 0.0;
+  for (var i = 0; i < 16; i += 1) {
+    s += textureSampleCompareLevel(carte, compare, uv + (vec2(f32(i % 4), f32(i / 4)) - 1.5) * t * large * 0.8, z);
+  }
+  return s / 16.0;
 }
 fn dans(m: mat4x4<f32>, p: vec3<f32>) -> vec3<f32> {
   let c = m * vec4(p, 1.0);
@@ -126,13 +151,13 @@ fn ombre(p: vec3<f32>, n: vec3<f32>) -> f32 {
   let pres = dans(image.ombre_pres, p + n * 0.09);
   let bord = max(abs(pres.x - 0.5), abs(pres.y - 0.5));
   var s = 1.0;
-  if (bord < 0.49 && pres.z < 1.0) { s = pcf(carte_pres, pres.xy, pres.z, image.texel.y); }
+  if (bord < 0.49 && pres.z < 1.0) { s = pcf_large(carte_pres, pres.xy, pres.z, image.texel.yy, image.bord_ombre.x); }
   else {
     let loin = dans(image.ombre_loin, p + n * 0.35);
-    if (max(abs(loin.x - 0.5), abs(loin.y - 0.5)) < 0.498) { s = pcf(carte_loin, loin.xy, loin.z, image.texel.x); }
+    if (max(abs(loin.x - 0.5), abs(loin.y - 0.5)) < 0.498) { s = pcf_large(carte_loin, loin.xy, loin.z, image.texel.xw, image.bord_ombre.y); }
   }
   let a = dans(image.ombre_auto, p + n * 0.02);
-  if (max(abs(a.x - 0.5), abs(a.y - 0.5)) < 0.495 && a.z < 1.0) { s = min(s, pcf(carte_auto, a.xy, a.z, image.texel.z)); }
+  if (max(abs(a.x - 0.5), abs(a.y - 0.5)) < 0.495 && a.z < 1.0) { s = min(s, pcf_large(carte_auto, a.xy, a.z, image.texel.zz, image.bord_ombre.x)); }
   return s;
 }
 struct Milieu { ciel: f32, couvert: f32, tunnel: f32, sol: f32 } // part de ciel, sous un toit, dans le tunnel, hauteur sur le sol
@@ -156,8 +181,9 @@ fn ambiance(n: vec3<f32>, m: Milieu) -> vec3<f32> {
   let haut = mix(image.ciel_bas.rgb, image.ciel_haut.rgb, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
   let sol = image.rebond.rgb * (0.65 - 0.35 * n.y);
   let cours = image.rebond.rgb * (1.0 - m.ciel) * (1.0 - 0.8 * m.couvert) * 1.15; // façades d'en face
-  return haut * m.ciel * (0.62 + 0.38 * n.y) + sol * (0.35 + 0.4 * m.ciel) * (1.0 - 0.75 * m.couvert) + cours
-    + image.lampes.rgb * m.tunnel * (0.72 + 0.28 * n.y);
+  let dehors = haut * m.ciel * (0.62 + 0.38 * n.y) + sol * (0.35 + 0.4 * m.ciel) * (1.0 - 0.75 * m.couvert) + cours;
+  // Sous la voûte : la lumière du jeu à cet endroit (TUNNEL.dark), qui vient du haut ; le plafond n'en reçoit presque pas.
+  return mix(dehors, image.lampes.rgb * (0.55 + 0.47 * n.y), m.tunnel);
 }
 fn voir_ciel(d: vec3<f32>, niveau: f32) -> vec3<f32> {
   let u = atan2(d.z, d.x) * 0.15915494;
@@ -168,7 +194,7 @@ fn voir_ciel(d: vec3<f32>, niveau: f32) -> vec3<f32> {
 // Ce que reflète une surface : le ciel, et la rue (façades d'en face) là où la ville le cache.
 fn reflet(d: vec3<f32>, rugosite: f32, m: Milieu) -> vec3<f32> {
   let masque = smoothstep(-0.02, 0.1 + 0.35 * rugosite, d.y - (1.0 - m.ciel) * 0.95 + 0.12);
-  let rue = image.rebond.rgb * 0.75 * (1.0 - 0.8 * m.couvert) + image.lampes.rgb * m.tunnel * 0.5;
+  let rue = mix(image.rebond.rgb * 0.75 * (1.0 - 0.8 * m.couvert), image.lampes.rgb * 0.4, m.tunnel);
   return mix(rue, voir_ciel(normalize(vec3(d.x, abs(d.y), d.z)), rugosite * 7.0 + 0.5), masque);
 }
 fn eclairer(s: Surface, p: vec3<f32>, ng: vec3<f32>, v: vec3<f32>, m: Milieu) -> vec3<f32> {
@@ -180,7 +206,7 @@ fn eclairer(s: Surface, p: vec3<f32>, ng: vec3<f32>, v: vec3<f32>, m: Milieu) ->
   let nv = max(dot(s.n, v), 0.02);
   let a = max(s.rugosite * s.rugosite, 0.004);
   if (nl > 0.0 && dot(ng, l) > -0.15) {
-    let jour = ombre(p, ng) * s.soleil * smoothstep(0.0, 0.08, dot(ng, l) + 0.04);
+    let jour = mix(image.bord_ombre.z, 1.0, ombre(p, ng)) * s.soleil * smoothstep(0.0, 0.08, dot(ng, l) + 0.04);
     let h = normalize(l + v);
     let nh = max(dot(s.n, h), 0.0);
     let a2 = a * a;
@@ -236,11 +262,11 @@ fn pied(c: vec3<f32>, h: f32, b: f32) -> vec3<f32> {
 fn route(e: Sortie, n: vec3<f32>) -> Surface {
   var s = surface_vide();
   let q = e.uv * matiere.options.y;              // m : écart à l'axe, abscisse
-  let t = couche_a(vec2(q.x, -q.y) / 3.0, 0);
-  let r = couche_n(vec2(q.x, -q.y) / 3.0, 0);
+  let t = route_a(vec2(q.x, -q.y) / 3.0);
+  let r = textureSample(route_relief, net, vec2(q.x, -q.y) / 3.0);
   let b = bruits(q / vec2(19.0, 47.0));
   let g = bruits(q / 7.3 + 0.37);
-  let large = couche_a(vec2(q.y, q.x) / 13.7, 0);
+  let large = route_a(vec2(q.y, q.x) / 13.7);
   let k = repere(e.p, n, e.uv);
   var c = t.rgb * (0.55 + 0.5 * b.x + 0.35 * g.y) * mix(0.85, 1.15, large.a) * 0.92;
   var rug = r.z - 0.04 * g.x;
@@ -272,8 +298,23 @@ fn route(e: Sortie, n: vec3<f32>) -> Surface {
   // Poussière claire au bord, gouttes d'huile.
   c = mix(c, vec3(0.2, 0.185, 0.16), smoothstep(3.6, 6.2, abs(q.x)) * (0.12 + 0.4 * smoothstep(0.45, 0.7, g.y)));
   c *= 1.0 - 0.35 * smoothstep(0.66, 0.74, g.x);
+  var relief = 1.0;
+  switch (essai_piste()) {
+    case 1u: { // enrobé récent (Sainte-Dévote, Beau Rivage) : sombre, neutre, grain fin
+      c = mix(vec3(gris(c)), vec3(0.075), 0.35) * vec3(0.56, 0.565, 0.58); rug = max(rug, 0.8); relief = 0.8; s.soleil = 0.55;
+    }
+    case 2u: { // Bakou et Monaco vus de la voiture : gris moyen, un peu chaud, peu contrasté
+      c = mix(vec3(gris(c)), vec3(0.1), 0.2) * vec3(0.9, 0.87, 0.82); rug = max(rug, 0.8); s.soleil = 0.72;
+    }
+    case 3u: { // vieux bitume (la Piscine) : granulats clairs, creux noirs, gomme bien marquée
+      let gros = route_a(vec2(q.x, -q.y) / 7.4 + 0.31);
+      let contraste = clamp(gris(gros.rgb) / 0.11, 0.35, 2.4);
+      c = gris(c) * vec3(0.98, 0.96, 0.92) * mix(1.0, contraste, 0.75) * (1.0 - 0.45 * gomme); rug = max(rug, 0.8); relief = 1.5; s.soleil = 0.85;
+    }
+    default: {}
+  }
   s.c = c; s.rugosite = clamp(rug, 0.3, 1.0); s.creux = r.a;
-  s.n = incliner(k[0], k[1], n, r, 1.0);
+  s.n = incliner(k[0], k[1], n, r, relief);
   return s;
 }
 fn sol(e: Sortie, n: vec3<f32>, m: Milieu) -> Surface {
@@ -306,9 +347,15 @@ fn vibreur(e: Sortie, n: vec3<f32>) -> Surface {
   let b = bruits(q / vec2(23.0, 5.0));
   let k = repere(e.p, n, e.uv);
   // Peinture au rouleau sur béton : elle part là où les pneus passent, la gomme la noircit en long.
-  let usure = clamp(t.a + smoothstep(0.5, 0.72, b.x + (1.0 - q.y) * 0.12) * 0.75, 0.0, 1.0);
+  var usure = clamp(t.a + smoothstep(0.5, 0.72, b.x + (1.0 - q.y) * 0.12) * 0.75, 0.0, 1.0);
+  let etat = essai_usure();
+  if (etat == 1u) { usure *= 0.12; }
+  if (etat == 2u) { usure *= 0.55; }
+  if (etat == 3u) { usure = clamp(usure + 0.25 + 0.6 * smoothstep(0.35, 0.6, b.y), 0.0, 0.94); }
   var c = mix(e.couleur * t.rgb * 0.84, f.rgb * 0.72, usure);
-  let gomme = smoothstep(0.46, 0.8, bruits(vec2(q.x / 40.0, q.y / 1.3)).y) * 0.75;
+  var gomme = smoothstep(0.46, 0.8, bruits(vec2(q.x / 40.0, q.y / 1.3)).y) * 0.75;
+  if (etat == 1u) { gomme *= 0.12; }
+  if (etat == 2u) { gomme = clamp(smoothstep(0.3, 0.62, bruits(vec2(q.x / 40.0, q.y / 1.3)).y) * 0.95, 0.0, 0.9); }
   c = mix(c, vec3(0.035), gomme);
   c *= 1.0 - 0.5 * rayure(fract(q.x / 2.0 + 0.5) - 0.5, 0.006);
   s.c = c; s.rugosite = mix(0.5, 0.88, usure); s.creux = r.a;
@@ -336,16 +383,22 @@ fn glissiere(e: Sortie, n: vec3<f32>, m: Milieu) -> Surface {
   let boulon = 1.0 - smoothstep(0.011, 0.017 + fwidth(q.x), length(boulon_p));
   let poteau = 1.0 - smoothstep(0.05, 0.12, abs(raccord));
   var c = e.couleur * t.rgb * 0.94;
-  let eclat = clamp(t.a * smoothstep(0.5, 0.72, g.y + 0.12 * b.x) + smoothstep(0.66, 0.74, g.x) * 0.5, 0.0, 1.0);
-  c = mix(c, vec3(0.33, 0.34, 0.35) * (0.7 + 0.5 * g.y), eclat);
+  let etat = essai_usure();
+  var eclat = clamp(t.a * smoothstep(0.5, 0.72, g.y + 0.12 * b.x) + smoothstep(0.66, 0.74, g.x) * 0.5, 0.0, 1.0);
+  if (etat == 1u) { eclat *= 0.08; }
+  if (etat == 2u) { eclat *= 0.6; }
+  if (etat == 3u) { eclat = max(eclat, 0.93 * smoothstep(0.62, 0.5, g.x * 0.5 + b.y * 0.5)); } // galvanisé, restes de peinture
+  c = mix(c, select(vec3(0.33, 0.34, 0.35), vec3(0.46, 0.455, 0.44), etat == 3u) * (0.7 + 0.5 * g.y), eclat);
   c = mix(c, vec3(0.2, 0.09, 0.04), boulon * 0.35 + eclat * smoothstep(0.5, 0.7, g.z) * 0.35);
   // Traces noires de pneus et de carrosserie à mi-hauteur.
-  let frotte = smoothstep(0.5, 0.72, bruits(vec2(q.x / 27.0, q.y / 1.1)).x) * smoothstep(1.0, 0.65, m.sol) * smoothstep(0.05, 0.3, m.sol);
+  var frotte = smoothstep(0.5, 0.72, bruits(vec2(q.x / 27.0, q.y / 1.1)).x) * smoothstep(1.0, 0.65, m.sol) * smoothstep(0.05, 0.3, m.sol);
+  if (etat == 1u) { frotte *= 0.1; }
+  if (etat == 2u) { frotte = smoothstep(0.32, 0.55, bruits(vec2(q.x / 34.0, q.y / 1.6)).x) * smoothstep(0.95, 0.7, m.sol) * smoothstep(0.12, 0.3, m.sol) * 1.25; }
   c = mix(c, vec3(0.03), frotte * 0.72);
   c *= (1.0 - 0.8 * fente) * (1.0 - 0.55 * bout) * (1.0 - 0.12 * poteau);
   c = pied(c, m.sol * 1.6, b.y);
   s.c = c;
-  s.metal = eclat * 0.35;
+  s.metal = eclat * select(0.35, 0.12, etat == 3u);
   s.rugosite = mix(0.46, 0.4, eclat) + 0.25 * b.z;
   s.creux = mix(0.6 + 0.4 * cos(phase), 0.72, fin) * (1.0 - 0.5 * fente);
   s.n = normalize(k[1] * pente + n + k[0] * boulon * 0.4);
@@ -357,8 +410,9 @@ fn mur(e: Sortie, n: vec3<f32>, m: Milieu) -> Surface {
   let taille = select(select(3.0, 4.0, i == 2), 2.0, i == 11);
   var uv: vec2<f32>; var tx: vec3<f32>; var ty: vec3<f32>;
   if (matiere.options.x > 0.5) {
-    let k = repere(e.p, n, e.uv);
-    uv = e.uv * matiere.options.y / taille; tx = k[0]; ty = k[1];
+    let q = select(e.uv, e.uv.yx, matiere.options.w > 0.5);
+    let k = repere(e.p, n, q);
+    uv = q * matiere.options.y / taille; tx = k[0]; ty = k[1];
   } else if (abs(n.y) > 0.75) {
     uv = vec2(e.p.x, -e.p.z) / taille; tx = vec3(1.0, 0.0, 0.0); ty = vec3(0.0, 0.0, -1.0);
   } else {
@@ -422,6 +476,51 @@ fn volets(g: u32) -> vec3<f32> {
     default: { return vec3(0.36, 0.34, 0.3); }
   }
 }
+// Variantes des façades : teinte du mur, des volets, et store de toile (couleur ; w : sa part).
+fn teinte_mur(c: vec3<f32>) -> vec3<f32> {
+  let l = gris(c);
+  switch (essai_facades()) {
+    case 1u: { return mix(c, max(l, 0.42) * vec3(1.14, 1.05, 0.88), 0.78); }
+    case 2u: { return max(l + (c - l) * 1.55, vec3(0.02)); }
+    case 3u: { return mix(c, max(l, 0.4) * vec3(1.12, 1.02, 0.82), 0.55); }
+    default: { return c; }
+  }
+}
+fn teinte_volet(c: vec3<f32>, graine: u32) -> vec3<f32> {
+  switch (essai_facades()) {
+    case 1u: { return mix(vec3(gris(c)), vec3(0.5, 0.49, 0.45), 0.7); }
+    case 2u: {
+      switch (hachage(graine, 5u) % 4u) {
+        case 0u: { return vec3(0.05, 0.115, 0.08); }
+        case 1u: { return vec3(0.085, 0.14, 0.19); }
+        case 2u: { return vec3(0.19, 0.075, 0.05); }
+        default: { return vec3(0.15, 0.22, 0.185); }
+      }
+    }
+    default: { return c; }
+  }
+}
+fn toile(graine: u32) -> vec3<f32> {
+  switch (hachage(graine, 71u) % 4u) {
+    case 0u: { return vec3(0.05, 0.14, 0.33); }   // bleu des immeubles du départ
+    case 1u: { return vec3(0.4, 0.13, 0.07); }
+    case 2u: { return vec3(0.62, 0.55, 0.42); }
+    default: { return vec3(0.075, 0.15, 0.115); }
+  }
+}
+fn poser_store(s0: Surface, f: vec2<f32>, demi: f32, bas: f32, haut: f32, graine: u32, n: vec3<f32>, large: f32) -> Surface {
+  var s = s0;
+  let x = abs(f.x - 0.5) - demi;
+  let feston = bas + 0.012 * abs(sin(f.x * 75.0));
+  let dedans = (1.0 - smoothstep(-large, large, x)) * smoothstep(feston - large, feston + large, f.y) * (1.0 - smoothstep(haut - large, haut + large, f.y));
+  let sous = (1.0 - smoothstep(-0.01, 0.03, x)) * smoothstep(bas - 0.2, bas, f.y) * step(f.y, bas);
+  s.c *= 1.0 - 0.55 * sous;
+  let t = toile(graine) * mix(0.72, 1.08, (f.y - bas) / (haut - bas)) * select(1.0, 0.62, f.y < bas + 0.03);
+  s.c = mix(s.c, t, dedans); s.n = normalize(mix(s.n, n + vec3(0.0, 0.7, 0.0), dedans));
+  s.rugosite = mix(s.rugosite, 0.95, dedans); s.creux = mix(s.creux, 1.0, dedans); s.soleil = mix(s.soleil, 1.0, dedans);
+  s.metal *= 1.0 - dedans; s.emission *= 1.0 - dedans;
+  return s;
+}
 fn facade(e: Sortie, n: vec3<f32>, v: vec3<f32>, m: Milieu) -> Surface {
   var s = surface_vide();
   if (abs(n.y) > 0.5) { // dessus des pâtés lointains : terrasse
@@ -435,19 +534,19 @@ fn facade(e: Sortie, n: vec3<f32>, v: vec3<f32>, m: Milieu) -> Surface {
   let ty = vec3(0.0, 1.0, 0.0);
   let dx = dpdx(e.uv); let dy = dpdy(e.uv);
   let ui = vec2(f.x, 1.0 - f.y);
-  let i = 5 + i32(g);
+  let i = 4 + i32(g); // couches 5 à 7
   let t0 = textureSampleGrad(couches, net, ui, i, vec2(dx.x, -dx.y), vec2(dy.x, -dy.y));
   let r = textureSampleGrad(reliefs, net, ui, i, vec2(dx.x, -dx.y), vec2(dy.x, -dy.y));
   let t = vec4(t0.rgb * t0.rgb, t0.a);
   let w = e.uv * 3.2;
   let b = bruits(w / vec2(29.0, 41.0) + f32(e.graine % 17u) * 0.13);
   let coule = bruits(vec2(w.x / 6.0, w.y / 90.0) + f32(e.graine % 13u) * 0.21);
-  var enduit = e.couleur * (0.7 + 0.5 * b.x) * (1.0 - 0.3 * smoothstep(0.5, 0.7, coule.x));
+  var enduit = teinte_mur(e.couleur) * (0.7 + 0.5 * b.x) * (1.0 - 0.3 * smoothstep(0.5, 0.7, coule.x));
   // Enduit parti par plaques sur quelques immeubles.
   let age = alea(e.graine, 21u);
   enduit = mix(enduit, vec3(0.42, 0.38, 0.32), smoothstep(0.66, 0.68, b.y + (age - 0.6) * 0.16) * 0.55);
-  let teinte_volet = volets(e.graine) * (0.75 + 0.4 * alea(x, u32(max(cellule.y, 0.0)) + 77u));
-  s.c = t.rgb * mix(enduit, teinte_volet * 1.5, t.a);
+  let bois = teinte_volet(volets(e.graine), e.graine) * (0.75 + 0.4 * alea(x, u32(max(cellule.y, 0.0)) + 77u));
+  s.c = t.rgb * mix(enduit, bois * 1.5, t.a);
   s.rugosite = r.z; s.creux = r.a;
   s.n = incliner(tx, ty, n, r, 1.0);
   // Fenêtre en creux : on suit le regard jusqu'au plan de la vitre, reculée dans le mur.
@@ -474,7 +573,7 @@ fn facade(e: Sortie, n: vec3<f32>, v: vec3<f32>, m: Milieu) -> Surface {
         let q = clamp((au_fond - centre) / demi * 0.5 + 0.5, vec2(0.0), vec2(1.0));
         let qi = vec2(q.x, 1.0 - q.y);
         let ech = 0.5 / demi;
-        let verre0 = textureSampleGrad(couches, net, qi, 8, vec2(dx.x, -dx.y) * ech, vec2(dy.x, -dy.y) * ech);
+        let verre0 = textureSampleGrad(couches, net, qi, 7, vec2(dx.x, -dx.y) * ech, vec2(dy.x, -dy.y) * ech);
         let hv = alea(x, u32(max(cellule.y, 0.0)) + 133u);
         o.c = verre0.rgb * verre0.rgb * mix(0.35, 1.25, hv);
         o.c = mix(o.c, vec3(dot(o.c, vec3(0.333))) * vec3(0.8, 0.76, 0.68), 1.0 - verre0.a);
@@ -490,6 +589,9 @@ fn facade(e: Sortie, n: vec3<f32>, v: vec3<f32>, m: Milieu) -> Surface {
       }
       s.c = mix(s.c, o.c, part); s.n = normalize(mix(s.n, o.n, part)); s.rugosite = mix(s.rugosite, o.rugosite, part);
       s.creux = mix(s.creux, o.creux, part); s.soleil = mix(1.0, o.soleil, part);
+    }
+    if (essai_facades() == 3u && hachage(e.graine, 91u) % 3u != 0u && hachage(x, u32(max(cellule.y, 0.0)) + 41u) % 5u < 3u) {
+      s = poser_store(s, f, 0.24, 0.6, 0.83, e.graine, n, large * 0.5 + 0.001);
     }
   }
   return s;
@@ -512,7 +614,7 @@ fn rez(e: Sortie, n: vec3<f32>, v: vec3<f32>, m: Milieu) -> Surface {
   let t = couche_a(vec2(e.uv.x, -e.uv.y), 9);
   let r = couche_n(vec2(e.uv.x, -e.uv.y), 9);
   let b = bruits(e.uv * 3.2 / 27.0 + f32(e.graine % 17u) * 0.13);
-  let clair = mix(e.couleur, vec3(0.74, 0.69, 0.6), 0.45);
+  let clair = mix(teinte_mur(e.couleur), vec3(0.74, 0.69, 0.6), select(0.45, 0.2, essai_facades() == 2u));
   s.c = pied(t.rgb * clair * (0.72 + 0.5 * b.x), m.sol, b.y);
   s.rugosite = r.z; s.creux = r.a; s.n = incliner(tx, ty, n, r, 1.0);
   if (cellule.y < 0.0) { return s; }
@@ -557,6 +659,7 @@ fn rez(e: Sortie, n: vec3<f32>, v: vec3<f32>, m: Milieu) -> Surface {
     }
     s.c = mix(s.c, o.c, part); s.n = normalize(mix(s.n, o.n, part)); s.rugosite = mix(s.rugosite, o.rugosite, part);
     s.creux = mix(s.creux, o.creux, part); s.soleil = mix(1.0, o.soleil, part); s.emission = o.emission * part; s.metal = o.metal * part;
+    if (essai_facades() == 3u && h >= 2u) { s = poser_store(s, f, 0.37, 0.6, 0.9, e.graine, n, large * 0.5 + 0.001); }
   }
   return s;
 }
@@ -575,6 +678,12 @@ fn fer(e: Sortie, n: vec3<f32>) -> Surface {
   a = max(a, 1.0 - smoothstep(0.035, 0.045 + ly, abs(y - 0.97)));
   a = max(a, 1.0 - smoothstep(0.02, 0.03 + ly, abs(y - 0.06)));
   s.alpha = a; s.c = vec3(0.022, 0.024, 0.026); s.rugosite = 0.45; s.n = n;
+  if (essai_facades() == 2u) { // jardinières de géraniums sur une partie des garde-corps
+    let b = bruits(vec2(e.uv.x / 1.1, y / 1.6));
+    let bac = step(0.42, alea(u32(i32(floor(e.uv.x / 1.6)) + 900) + e.graine, 17u)) * (1.0 - smoothstep(0.42, 0.5, y + (b.x - 0.5) * 0.7));
+    s.c = mix(s.c, mix(vec3(0.05, 0.12, 0.03), vec3(0.42, 0.035, 0.05), smoothstep(0.52, 0.56, b.y)), bac);
+    s.alpha = max(s.alpha, bac); s.rugosite = mix(s.rugosite, 0.9, bac);
+  }
   return s;
 }
 fn eau(e: Sortie, n: vec3<f32>, v: vec3<f32>) -> Surface {
@@ -633,6 +742,12 @@ fn voiture(e: Sortie, n: vec3<f32>) -> Surface {
     if (matiere.options.z > 0.5) { let t = textureSample(dessin, dessin_net, cadrer(e.uv, matiere.livree[0])); c *= pow(t.rgb, vec3(2.2)); alpha *= t.a; }
     if (matiere.reglage.z < 0.0) { c = mix(c, image.brume.rgb, 0.25) * 0.8; } else { c = voile(c, e.p, v); }
     return finir(c, alpha, e.position.xy);
+  }
+  if (CLASSE == HALO) { // comme THREE.PointsMaterial : couleur sans correction tonale, fondue dans la brume du jeu
+    let t = textureSample(dessin, dessin_net, e.uv);
+    let loin = smoothstep(matiere.livree[1].x, matiere.livree[1].y, length(image.oeil.xyz - e.p));
+    let c = mix(matiere.couleur.rgb * pow(t.rgb, vec3(2.2)), matiere.emission.rgb, loin);
+    return vec4(pow(c, vec3(1.0 / 2.2)), t.a * matiere.couleur.a);
   }
   var n = normalize(e.n);
   if (!devant) { n = -n; }

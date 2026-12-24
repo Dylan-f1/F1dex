@@ -759,13 +759,14 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
       Object.assign(touch, next)
     },
     // Pour le dessin en Rust et ses bancs d'essai seulement (`?rendu=…`, components/rendu-pont.js) : le décor affiché, et
-    // la voiture posée sur l'axe à l'abscisse `s`, caméra calée derrière.
+    // la voiture posée à l'abscisse `s`, sur l'axe ou à `ecart` m à sa droite (voie des stands), caméra calée derrière.
     decor() {
       return visuals && { road, ambiance, sun: visuals.sun, group: visuals.group, parties: visuals.parties, rues: visuals.rues }
     },
-    poser(s, speed = 0) {
+    poser(s, speed = 0, ecart = 0) {
       const at = ((s % road.length) + road.length) % road.length
-      state = { ...createDriveState(road, { lights: false }), ...pointAt(road, at), s: at, travelled: at, speed, u: speed }
+      const lieu = pointAt(road, at)
+      state = { ...createDriveState(road, { lights: false }), ...lieu, x: lieu.x + ecart * Math.sin(lieu.heading), z: lieu.z + ecart * Math.cos(lieu.heading), s: at, travelled: at, speed, u: speed }
       cameraHeading = state.heading
     },
     setSound(on) {

@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { ESSAIS, lireEssais, lumiereEssai } from '../lib/rendu-essais.js'
 import { CLASSE, COUCHE, DESSINS, ECARTES, PARTIES, cadrage, classer, oublis } from '../lib/rendu-scene.js'
 
 const source = (name) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8')
@@ -60,6 +61,40 @@ test('classement des matières', () => {
   assert.equal(classe({}).couche, COUCHE.enduit)
   assert.equal(classe({ name: 'lisse', roughness: 1 }).classe, CLASSE.simple)
   assert.equal(classe({ isMeshBasicMaterial: true }).classe, CLASSE.nu)
+  // Halo des projecteurs : un nuage de points, pas une surface.
+  assert.equal(classe({ ...avecDessin, isPointsMaterial: true }).classe, CLASSE.halo)
+  // Muret des stands : il suit ses propres uv. Calé sur le monde, ses joints se tordaient dans les courbes.
+  const muret = classe({ ...avecDessin, name: 'muret' }, { partie: 'stands', dessin: 'beton' })
+  assert.deepEqual([muret.classe, muret.couche, muret.uv, muret.tourne], [CLASSE.mur, COUCHE.beton, 6, true])
+  assert.equal(classe(avecDessin, { partie: 'stands', dessin: 'beton' }).uv, 0)
+})
+
+test('le muret des stands porte bien le nom que le pont attend', () => {
+  assert.match(source('components/drive-pit.js'), /name: 'muret'/)
+})
+
+test('sans WebGPU, le pont renonce avant de télécharger le moteur', () => {
+  const pont = source('components/rendu-pont.js')
+  const [adaptateur, module] = ['navigator.gpu?.requestAdapter()', 'await chargerMoteur()'].map((appel) => pont.indexOf(appel))
+  assert.ok(adaptateur > 0 && adaptateur < module)
+  assert.doesNotMatch(pont, /rust-webgl/)
+})
+
+test('variantes à départager : rien sans réglage, plusieurs à la fois, inconnues ignorées', () => {
+  for (const adresse of [undefined, '', '?rendu=rust', '?essai=0', '?essai=9z,toString']) assert.deepEqual(lireEssais(adresse), {})
+  assert.deepEqual(lireEssais('?essai=1b,3A'), { usure: 2, piste: 1 })
+  assert.deepEqual(Object.keys(ESSAIS), [1, 2, 3, 4, 5, 6].flatMap((point) => ['a', 'b', 'c'].map((lettre) => `${point}${lettre}`)))
+  assert.deepEqual(lumiereEssai({}, false), {})
+  assert.deepEqual(lumiereEssai({}, true), {})
+  // Ombres (2) et lumière de jour (5) règlent les mêmes couleurs : choisis ensemble, chacun garde ce que la page de choix promet.
+  const ensemble = (adresse, nuit = false) => lumiereEssai(lireEssais(`?essai=${adresse}`), nuit)
+  for (const ombre of ['2a', '2b', '2c']) {
+    for (const ciel of ['5a', '5c']) assert.deepEqual(ensemble(`${ombre},${ciel}`), { ...ESSAIS[ciel].jour, ...ESSAIS[ombre].ombres })
+    assert.deepEqual(ensemble(`${ombre},5b`), ESSAIS['5b'].jour)
+    assert.deepEqual(ensemble(`${ombre},6a`, true), ESSAIS['6a'].nuit, 'les ombres du point 2 ne valent que de jour')
+  }
+  const { haut, rebond, soleil, ciel, hauteur } = ensemble('5c,2a')
+  assert.deepEqual([haut, rebond, soleil, ciel, hauteur], [ESSAIS['2a'].ombres.haut, ESSAIS['2a'].ombres.rebond, ESSAIS['5c'].jour.soleil, ESSAIS['5c'].jour.ciel, 21])
 })
 
 test('cadrage : la répétition de la texture suit, neutre sans texture', () => {

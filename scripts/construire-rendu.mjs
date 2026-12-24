@@ -3,9 +3,7 @@
 //   public/moteur/paddock_rendu_bg.wasm   le binaire, chargé seulement avec `?rendu=rust`
 // Mêmes prérequis que scripts/construire-moteur.mjs.
 //
-// Depuis la racine du dépôt :  node scripts/construire-rendu.mjs            WebGPU + repli WebGL2
-//                              node scripts/construire-rendu.mjs --poids    pèse aussi la version WebGPU seule, sans
-//                                                                          remplacer les fichiers du jeu
+// Depuis la racine du dépôt :  node scripts/construire-rendu.mjs
 
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
@@ -47,4 +45,3 @@ mkdirSync(path('lib/moteur'), { recursive: true })
 mkdirSync(path('public/moteur'), { recursive: true })
 copyFileSync(complet.lien, path(`lib/moteur/${NOM}.js`))
 copyFileSync(complet.binaire, path(`public/moteur/${NOM}_bg.wasm`))
-if (process.argv.includes('--poids')) construire('webgpu-seul', ['--no-default-features'])

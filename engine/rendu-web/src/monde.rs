@@ -27,12 +27,14 @@ pub enum Classe {
     // Deux sortes de murs d'enduit propres aux immeubles construits ici : la seconde n'est dessinée que de près.
     Orne = 13,
     Balcon = 14,
+    /// Disques de lumière tournés vers l'œil (projecteurs de nuit), ajoutés à l'image.
+    Halo = 15,
 }
 
 impl Classe {
     pub fn lire(n: u32) -> Self {
         use Classe::*;
-        [Simple, Route, Sol, Vibreur, Glissiere, Mur, Facade, Rez, Toit, Voiture, Nu, Eau, Fer, Orne, Balcon].get(n as usize).copied().unwrap_or(Simple)
+        [Simple, Route, Sol, Vibreur, Glissiere, Mur, Facade, Rez, Toit, Voiture, Nu, Eau, Fer, Orne, Balcon, Halo].get(n as usize).copied().unwrap_or(Simple)
     }
     /// Variante du shader.
     pub fn shader(self) -> u32 {
@@ -63,6 +65,28 @@ impl Sommet {
             normale: [s(n.x), s(n.y), s(n.z), s(w)],
             uv,
             couleur: [c(couleur[0]), c(couleur[1]), c(couleur[2]), (a.clamp(0.0, 1.0) * 255.0).round() as u8],
+        }
+    }
+}
+
+/// Hachage court pour réunir les sommets identiques : celui de la bibliothèque standard prend trop de temps au chargement.
+#[derive(Clone, Copy, Default)]
+pub struct Rapide;
+pub struct Melange(u64);
+impl std::hash::BuildHasher for Rapide {
+    type Hasher = Melange;
+    fn build_hasher(&self) -> Melange {
+        Melange(0)
+    }
+}
+impl std::hash::Hasher for Melange {
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 29)
+    }
+    fn write(&mut self, octets: &[u8]) {
+        for mot in octets.chunks(4) {
+            let mot = mot.iter().rev().fold(0u64, |n, o| (n << 8) | u64::from(*o));
+            self.0 = (self.0.rotate_left(5) ^ mot).wrapping_mul(0x517c_c1b7_2722_0a95);
         }
     }
 }
@@ -162,7 +186,17 @@ pub fn parallele(centre: Vec3, vers: Vec3, demi: glam::Vec2, profondeur: f32) ->
     ])
 }
 
-/// Même chose, calée sur un pas de `demi * 2 / points` pour que les bords d'ombre ne scintillent pas quand elle bouge.
+/// Demi-côtés et demi-profondeur, vus depuis `vers`, d'une boîte de demi-tailles `boite` centrée sur l'origine. Mêmes axes que
+/// `parallele`.
+pub fn cadre(vers: Vec3, boite: Vec3) -> (glam::Vec2, f32) {
+    let z = vers.normalize();
+    let aide = if z.y.abs() > 0.99 { Vec3::NEG_Z } else { Vec3::Y };
+    let x = aide.cross(z).normalize();
+    let demi = |axe: Vec3| axe.abs().dot(boite);
+    (glam::Vec2::new(demi(x), demi(z.cross(x))), demi(z))
+}
+
+/// Même chose que `parallele`, calée sur un pas de `demi * 2 / points` pour que les bords d'ombre ne scintillent pas quand elle bouge.
 pub fn parallele_calee(centre: Vec3, vers: Vec3, demi: f32, profondeur: f32, points: f32) -> Mat4 {
     let z = vers.normalize();
     let x = Vec3::Y.cross(z).normalize();
@@ -199,6 +233,23 @@ mod tests {
         // x du monde vers la droite, z du monde vers le bas de l'image : même repère que `plan` dans les shaders.
         let p = dessus.transform_point3(Vec3::new(10.0, 0.0, 20.0));
         assert!((p.x - 1.0).abs() < 1e-5 && (p.y + 1.0).abs() < 1e-5, "{p}");
+    }
+
+    #[test]
+    fn cadre_au_plus_juste() {
+        let vers = Vec3::new(0.3, 0.6, -0.5).normalize();
+        let boite = Vec3::new(900.0, 70.0, 500.0);
+        let (demi, profondeur) = cadre(vers, boite);
+        let m = parallele(Vec3::ZERO, vers, demi, profondeur);
+        let mut plus_loin = Vec3::ZERO;
+        for i in 0..8 {
+            let signe = |b: i32| if i & b == 0 { -1.0 } else { 1.0 };
+            let p = m.transform_point3(boite * Vec3::new(signe(1), signe(2), signe(4)));
+            assert!(p.x.abs() < 1.0001 && p.y.abs() < 1.0001 && p.z > -0.0001 && p.z < 1.0001, "{p}");
+            plus_loin = plus_loin.max(p.abs());
+        }
+        // Rien ne dépasse, et rien n'est perdu sur les bords.
+        assert!(plus_loin.x > 0.999 && plus_loin.y > 0.999, "{plus_loin}");
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Scène sur la carte graphique : mise en lots de ce que le pont a envoyé, cuisson (ombres, hauteurs, occlusion), puis
 //! dessin de chaque image.
 
-use crate::gpu::{FORMAT_HAUTEUR, FORMAT_OMBRE, Gpu, attache};
+use crate::gpu::{FORMAT_HAUTEUR, FORMAT_SOL, FORMAT_OMBRE, Genre, Gpu, attache};
 use crate::immeubles;
 use crate::monde::{self, CASE, Champ, Classe, Instance, Lots, Maille, Sommet};
 use bytemuck::{Pod, Zeroable};
@@ -113,6 +113,8 @@ struct Image {
     brume: [f32; 4],
     plan: [f32; 4],
     texel: [f32; 4],
+    essai: [f32; 4],
+    bord_ombre: [f32; 4],
 }
 
 /// Réglages de lumière envoyés par le pont (components/rendu-pont.js, `lumieres`).
@@ -127,9 +129,14 @@ pub struct Lumieres {
     pub brume: [f32; 4],
     pub plan: [f32; 4],
     pub hauteurs: [f32; 4],
+    /// Variantes à départager (lib/rendu-essais.js) : usure, piste, façades ; 0 : aucune.
+    pub essai: [f32; 4],
+    /// Largeur du bord des ombres, de près et de loin (1 : net) ; part de lumière gardée dans l'ombre.
+    pub bord_ombre: [f32; 4],
 }
 
 pub struct Tailles {
+    /// Côté d'un carré de même surface ; les proportions suivent la forme du circuit vu du soleil.
     pub ombre_loin: u32,
     pub ombre_pres: u32,
     pub ombre_auto: u32,
@@ -151,7 +158,7 @@ pub struct Comptes {
     pub triangles: u32,
     pub appels_ombre: u32,
     pub ombres_refaites: u32,
-    pub par_classe: [u32; 13],
+    pub par_classe: [u32; 16],
 }
 
 pub struct Scene {
@@ -164,6 +171,7 @@ pub struct Scene {
     matieres: wgpu::Buffer,
     groupes: Vec<wgpu::BindGroup>,
     textures: Vec<(wgpu::Texture, bool)>,
+    cuites: Vec<wgpu::Texture>, // cartes et ciel, rendus avec la scène
     pipelines: HashMap<Variante, wgpu::RenderPipeline>,
     pipeline_ciel: wgpu::RenderPipeline,
     ombre: [wgpu::RenderPipeline; 2], // opaque, découpé
@@ -202,9 +210,20 @@ struct Reunion {
 }
 impl Reunion {
     fn ajouter(&mut self, m: &Maille) -> std::ops::Range<u32> {
-        let (base, debut) = (self.sommets.len() as u32, self.indices.len() as u32);
-        self.sommets.extend_from_slice(&m.sommets);
-        self.indices.extend(m.indices.iter().map(|i| i + base));
+        // Les sommets identiques d'une même maille n'en font qu'un : le jeu écrit souvent trois sommets par triangle.
+        let debut = self.indices.len() as u32;
+        let mut deja: HashMap<[u32; 7], u32, monde::Rapide> = HashMap::with_capacity_and_hasher(m.sommets.len(), monde::Rapide);
+        let places: Vec<u32> = m
+            .sommets
+            .iter()
+            .map(|s| {
+                *deja.entry(bytemuck::cast(*s)).or_insert_with(|| {
+                    self.sommets.push(*s);
+                    self.sommets.len() as u32 - 1
+                })
+            })
+            .collect();
+        self.indices.extend(m.indices.iter().map(|i| places[*i as usize]));
         debut..self.indices.len() as u32
     }
 }
@@ -259,25 +278,23 @@ pub struct Programmes {
     module: wgpu::ShaderModule,
     format: wgpu::TextureFormat,
     ombre: [wgpu::RenderPipeline; 2],
-    hauteur: wgpu::RenderPipeline,
+    hauteur: [wgpu::RenderPipeline; 2], // ville, sol seul
     zone: wgpu::RenderPipeline,
     pipelines: HashMap<Variante, wgpu::RenderPipeline>,
     pipeline_ciel: wgpu::RenderPipeline,
-    matieres: [wgpu::Texture; 2],
 }
 
-/// Variantes rencontrées à Monaco (classe du shader, alpha, deux faces) ; une autre serait compilée à la demande.
-const VARIANTES: [(u32, Alpha, bool); 22] = [
+/// Variantes rencontrées dans le jeu (classe du shader, alpha, deux faces) ; une autre serait compilée à la demande.
+const VARIANTES: [(u32, Alpha, bool); 26] = [
     (1, Alpha::Opaque, true), (2, Alpha::Opaque, false), (2, Alpha::Opaque, true), (3, Alpha::Opaque, true), (4, Alpha::Opaque, true),
     (5, Alpha::Opaque, false), (5, Alpha::Opaque, true), (6, Alpha::Opaque, false), (7, Alpha::Opaque, false), (8, Alpha::Opaque, false),
     (12, Alpha::Decoupe, true), (9, Alpha::Opaque, false), (0, Alpha::Opaque, false), (0, Alpha::Opaque, true), (0, Alpha::Decoupe, false),
-    (0, Alpha::Decoupe, true), (0, Alpha::Melange, false), (10, Alpha::Opaque, false), (10, Alpha::Opaque, true), (10, Alpha::Melange, false),
-    (10, Alpha::Melange, true), (11, Alpha::Opaque, false),
+    (0, Alpha::Decoupe, true), (0, Alpha::Melange, false), (0, Alpha::Melange, true), (6, Alpha::Opaque, true), (8, Alpha::Opaque, true), (10, Alpha::Opaque, false), (10, Alpha::Opaque, true), (10, Alpha::Melange, false),
+    (10, Alpha::Melange, true), (11, Alpha::Opaque, false), (15, Alpha::Melange, false),
 ];
 
 impl Programmes {
-    pub fn nouveau(gpu: &Gpu, format: wgpu::TextureFormat, taille_matieres: u32) -> Self {
-        let d = &gpu.device;
+    pub fn nouveau(d: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         let disposition_vues = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("vues"), entries: &[uniforme(0, true)] });
         let disposition_matiere = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("matiere"),
@@ -285,8 +302,8 @@ impl Programmes {
         });
         let module_profondeur = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("profondeur"), source: wgpu::ShaderSource::Wgsl(include_str!("shaders/profondeur.wgsl").into()) });
         let disposition_ombre = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&disposition_vues), Some(&disposition_matiere)], immediate_size: 0 });
-        let passe_profondeur = |fragment: Option<&str>, couleur: Option<wgpu::ColorWrites>, ombre: bool| {
-            let cibles: Vec<_> = couleur.iter().map(|c| Some(wgpu::ColorTargetState { format: FORMAT_HAUTEUR, blend: None, write_mask: *c })).collect();
+        let passe_profondeur = |fragment: Option<&str>, couleur: Option<(wgpu::TextureFormat, wgpu::ColorWrites)>, ombre: bool| {
+            let cibles: Vec<_> = couleur.iter().map(|c| Some(wgpu::ColorTargetState { format: c.0, blend: None, write_mask: c.1 })).collect();
             d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("profondeur"),
                 layout: Some(&disposition_ombre),
@@ -306,8 +323,8 @@ impl Programmes {
             })
         };
         let ombre = [passe_profondeur(None, None, true), passe_profondeur(Some("fs_decoupe"), None, true)];
-        let hauteur = passe_profondeur(Some("fs_hauteur"), Some(wgpu::ColorWrites::RED), false);
-        let zone = passe_profondeur(Some("fs_zone"), Some(wgpu::ColorWrites::GREEN), false);
+        let hauteur = [FORMAT_HAUTEUR, FORMAT_SOL].map(|f| passe_profondeur(Some("fs_hauteur"), Some((f, wgpu::ColorWrites::RED)), false));
+        let zone = passe_profondeur(Some("fs_zone"), Some((FORMAT_HAUTEUR, wgpu::ColorWrites::GREEN)), false);
 
         let disposition_image = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("image"),
@@ -326,6 +343,8 @@ impl Programmes {
                 filtre(11, false),
                 filtre(12, false),
                 filtre(13, false),
+                texture_2d(14, wgpu::TextureViewDimension::D2, false),
+                texture_2d(15, wgpu::TextureViewDimension::D2, false),
             ],
         });
         let source = format!("diagnostic(off, derivative_uniformity);\n{}{}", include_str!("shaders/bruit.wgsl"), include_str!("shaders/scene.wgsl"));
@@ -339,8 +358,7 @@ impl Programmes {
                 (v, pipeline_scene(d, &disposition, &module, format, Some(v)))
             })
             .collect();
-        let matieres = gpu.matieres(taille_matieres);
-        Self { disposition_image, disposition_matiere, disposition_vues, disposition, module, format, ombre, hauteur, zone, pipelines, pipeline_ciel, matieres }
+        Self { disposition_image, disposition_matiere, disposition_vues, disposition, module, format, ombre, hauteur, zone, pipelines, pipeline_ciel }
     }
 
     fn creer(&self, d: &wgpu::Device, v: Option<Variante>) -> wgpu::RenderPipeline {
@@ -353,6 +371,9 @@ fn pipeline_scene(d: &wgpu::Device, disposition: &wgpu::PipelineLayout, module: 
     let decoupe = v.is_some_and(|v| v.alpha == Alpha::Decoupe);
     let constantes = v.map_or(vec![], |v| vec![("CLASSE", f64::from(v.shader)), ("DECOUPE", if decoupe { 1.0 } else { 0.0 })]);
     let options = wgpu::PipelineCompilationOptions { constants: &constantes, ..Default::default() };
+    // Halo : lumière ajoutée à l'image, comme THREE.AdditiveBlending.
+    let ajout = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::SrcAlpha, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };
+    let fusion = if v.is_some_and(|v| v.shader == Classe::Halo as u32) { wgpu::BlendState { color: ajout, alpha: ajout } } else { wgpu::BlendState::ALPHA_BLENDING };
     let tampons = tampons_de_sommets();
     d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("scene"),
@@ -371,7 +392,7 @@ fn pipeline_scene(d: &wgpu::Device, disposition: &wgpu::PipelineLayout, module: 
             module,
             entry_point: Some(if v.is_some() { "fs" } else { "fs_ciel" }),
             compilation_options: options,
-            targets: &[Some(wgpu::ColorTargetState { format, blend: melange.then_some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })],
+            targets: &[Some(wgpu::ColorTargetState { format, blend: melange.then_some(fusion), write_mask: wgpu::ColorWrites::ALL })],
         }),
         multiview_mask: None,
         cache: None,
@@ -380,7 +401,7 @@ fn pipeline_scene(d: &wgpu::Device, disposition: &wgpu::PipelineLayout, module: 
 
 impl Scene {
     #[allow(clippy::too_many_lines)]
-    pub fn construire(gpu: &Gpu, programmes: &Programmes, chantier: Chantier, donnees_immeubles: &[f32], tunnel: &[f32], l: Lumieres, reglage_ciel: &[f32], tailles: Tailles, minuterie: bool) -> Self {
+    pub fn construire(gpu: &Gpu, programmes: &Programmes, peintes: &[wgpu::Texture; 4], chantier: Chantier, donnees_immeubles: &[f32], tunnel: &[f32], l: Lumieres, reglage_ciel: &[f32], tailles: Tailles, minuterie: bool) -> Self {
         let d = &gpu.device;
         let Programmes { disposition_image, disposition_matiere, disposition_vues, ombre, hauteur, zone, format, .. } = programmes;
         let (ombre, format) = (ombre.clone(), *format);
@@ -464,6 +485,7 @@ impl Scene {
                 objet: IMMOBILE,
             });
         }
+        gpu.genre.set(Genre::Maillages);
         let sommets = gpu.tampon(bytemuck::cast_slice(&reunion.sommets), wgpu::BufferUsages::VERTEX);
         let indices = gpu.tampon(bytemuck::cast_slice(&reunion.indices), wgpu::BufferUsages::INDEX);
         let tampon_instances = gpu.tampon(bytemuck::cast_slice(&instances), wgpu::BufferUsages::VERTEX);
@@ -516,22 +538,33 @@ impl Scene {
         });
         // --- Cuisson : ombre de toute la ville, hauteurs vues de dessus, part de ciel visible.
         let soleil = Vec3::new(l.soleil[0], l.soleil[1], l.soleil[2]).normalize();
-        let carte = |t: u32| {
-            gpu.texture(FORMAT_OMBRE, [t, t, 1], 1, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING).create_view(&Default::default())
+        let mut cuites = Vec::new();
+        let mut carte = |l: u32, h: u32| {
+            let t = gpu.texture(FORMAT_OMBRE, [l, h, 1], 1, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
+            cuites.push(t.clone());
+            t.create_view(&Default::default())
         };
-        let (carte_loin, carte_pres, carte_auto) = (carte(tailles.ombre_loin), carte(tailles.ombre_pres), carte(tailles.ombre_auto));
         let milieu = Vec3::new(l.plan[0] + l.plan[2] / 2.0, (l.hauteurs[0] + l.hauteurs[1]) / 2.0, l.plan[1] + l.plan[3] / 2.0);
         let etendue = (l.hauteurs[1] - l.hauteurs[0]) / 2.0 + 10.0;
-        let demi = Vec2::splat(Vec2::new(l.plan[2], l.plan[3]).length() / 2.0);
-        let ombre_loin = monde::parallele(milieu, soleil, demi, demi.x + etendue);
+        // La carte lointaine est taillée au plus juste autour du circuit vu du soleil : plus fine, pour moins de mémoire.
+        let (demi, profondeur_loin) = monde::cadre(soleil, Vec3::new(l.plan[2] / 2.0, etendue, l.plan[3] / 2.0));
+        let ombre_loin = monde::parallele(milieu, soleil, demi, profondeur_loin);
+        let cote = |part: f32| ((tailles.ombre_loin as f32 * part.sqrt() / 64.0).round() as u32 * 64).clamp(256, 8192);
+        let (large_loin, haut_loin) = (cote(demi.x / demi.y), cote(demi.y / demi.x));
+        gpu.genre.set(Genre::Ombres);
+        let (carte_loin, carte_pres, carte_auto) = (carte(large_loin, haut_loin), carte(tailles.ombre_pres, tailles.ombre_pres), carte(tailles.ombre_auto, tailles.ombre_auto));
+        gpu.genre.set(Genre::Cartes);
         let dessus = monde::parallele(milieu, Vec3::Y, Vec2::new(l.plan[2], l.plan[3]) / 2.0, etendue);
         gpu.queue.write_buffer(&vues, 0, bytemuck::bytes_of(&ombre_loin));
         gpu.queue.write_buffer(&vues, 3 * PAS_UNIFORME, bytemuck::bytes_of(&dessus));
         let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
-        let plan = |t| gpu.texture(FORMAT_HAUTEUR, [t, t, 1], 1, 1, usage).create_view(&Default::default());
-        let (hauts, sols) = (plan(tailles.plan), plan(tailles.plan));
-        let avant = gpu.octets.get();
-        let fond = carte(tailles.plan); // profondeur de travail, rendue après la cuisson
+        let plan = |format| gpu.texture(format, [tailles.plan, tailles.plan, 1], 1, 1, usage);
+        let textures_sols = plan(FORMAT_SOL);
+        let sols = textures_sols.create_view(&Default::default());
+        let avant = gpu.octets.get(); // les deux textures de travail sont rendues après la cuisson
+        let hauteurs = plan(FORMAT_HAUTEUR);
+        let hauts = hauteurs.create_view(&Default::default());
+        let fond = carte(tailles.plan, tailles.plan);
         gpu.octets.set(avant);
         let ruban = ruban_tunnel(tunnel);
         let sommets_ruban = gpu.tampon(bytemuck::cast_slice(&ruban), wgpu::BufferUsages::VERTEX);
@@ -544,7 +577,7 @@ impl Scene {
             }
         }
         let plancher = wgpu::Color { r: f64::from(l.hauteurs[0]), g: 0.0, b: 0.0, a: 1.0 };
-        for (cible, drapeau) in [(&hauts, HAUT | SOL), (&sols, SOL)] {
+        for (cible, drapeau, hauteur) in [(&hauts, HAUT | SOL, &hauteur[0]), (&sols, SOL, &hauteur[1])] {
             let mut passe = encodeur.begin_render_pass(&wgpu::RenderPassDescriptor {
                 color_attachments: &[Some(attache(cible, None, wgpu::LoadOp::Clear(plancher)))],
                 depth_stencil_attachment: Some(profondeur(&fond, 1.0, wgpu::StoreOp::Discard)),
@@ -572,7 +605,10 @@ impl Scene {
         }
         gpu.queue.submit([encodeur.finish()]);
         let occlusion = gpu.occlusion(l.plan, &hauts, &sols, tailles.plan / 2);
-        let [couches, reliefs] = &programmes.matieres;
+        let couverture = gpu.couverture(&hauts, tailles.plan);
+        hauteurs.destroy();
+        fond.texture().destroy();
+        let [route, relief_route, couches, reliefs] = peintes;
         let ciel = gpu.ciel(reglage_ciel, tailles.ciel);
 
         // --- Passe principale.
@@ -583,9 +619,10 @@ impl Scene {
             compare: Some(wgpu::CompareFunction::LessEqual),
             ..Default::default()
         });
+        cuites.extend([textures_sols, occlusion.clone(), couverture.clone(), ciel.clone()]);
         let simple = |t: &wgpu::Texture| t.create_view(&Default::default());
         let tableau = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
-        let vues_matieres = [simple(&occlusion), simple(&ciel), tableau(couches), tableau(reliefs)];
+        let vues_matieres = [simple(&occlusion), simple(&ciel), tableau(couches), tableau(reliefs), simple(&couverture), simple(route), simple(relief_route)];
         use wgpu::BindingResource::{Sampler, TextureView};
         let ressources = [
             image.as_entire_binding(),
@@ -594,7 +631,7 @@ impl Scene {
             TextureView(&carte_auto),
             Sampler(&compare),
             TextureView(&vues_matieres[0]),
-            TextureView(&hauts),
+            TextureView(&vues_matieres[4]),
             TextureView(&sols),
             TextureView(&vues_matieres[1]),
             TextureView(&vues_matieres[2]),
@@ -602,6 +639,8 @@ impl Scene {
             Sampler(&net),
             Sampler(&gpu.lisse),
             Sampler(&tour),
+            TextureView(&vues_matieres[5]),
+            TextureView(&vues_matieres[6]),
         ];
         let entrees: Vec<_> = ressources.into_iter().enumerate().map(|(i, resource)| wgpu::BindGroupEntry { binding: i as u32, resource }).collect();
         let groupe_image = d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: disposition_image, entries: &entrees });
@@ -626,7 +665,9 @@ impl Scene {
             lampes: l.lampes,
             brume: l.brume,
             plan: l.plan,
-            texel: [1.0 / tailles.ombre_loin as f32, 1.0 / tailles.ombre_pres as f32, 1.0 / tailles.ombre_auto as f32, 0.0],
+            texel: [1.0 / large_loin as f32, 1.0 / tailles.ombre_pres as f32, 1.0 / tailles.ombre_auto as f32, 1.0 / haut_loin as f32],
+            essai: l.essai,
+            bord_ombre: l.bord_ombre,
         };
         let minuterie = minuterie.then(|| Minuterie {
             requetes: d.create_query_set(&wgpu::QuerySetDescriptor { label: None, ty: wgpu::QueryType::Timestamp, count: 2 }),
@@ -647,6 +688,7 @@ impl Scene {
             matieres: tampon_matieres,
             groupes,
             textures,
+            cuites,
             pipelines,
             pipeline_ciel,
             ombre,
@@ -664,6 +706,16 @@ impl Scene {
             format,
             minuterie,
             comptes: Comptes::default(),
+        }
+    }
+
+    /// Rend tout de suite la mémoire de la carte graphique, sans attendre le ramasse-miettes du navigateur.
+    pub fn detruire(self) {
+        self.cuites.iter().chain(self.textures.iter().map(|(t, _)| t)).for_each(wgpu::Texture::destroy);
+        [&self.sommets, &self.indices, &self.instances, &self.matieres, &self.image, &self.vues].into_iter().for_each(wgpu::Buffer::destroy);
+        if let Some((_, couleur, fond)) = &self.cibles {
+            couleur.texture().destroy();
+            fond.texture().destroy();
         }
     }
 
@@ -729,10 +781,16 @@ impl Scene {
         gpu.queue.write_buffer(&self.image, 0, bytemuck::bytes_of(e));
 
         if self.cibles.as_ref().is_none_or(|(t, ..)| *t != taille) {
-            let avant = gpu.octets.get();
+            gpu.genre.set(Genre::Ecran);
+            let mut comptes = gpu.octets.get();
+            comptes[Genre::Ecran as usize] = 0;
+            gpu.octets.set(comptes);
+            if let Some((_, couleur, fond)) = &self.cibles {
+                couleur.texture().destroy();
+                fond.texture().destroy();
+            }
             let cible = |f| gpu.texture(f, [taille[0], taille[1], 1], 1, 4, wgpu::TextureUsages::RENDER_ATTACHMENT).create_view(&Default::default());
             self.cibles = Some((taille, cible(self.format), cible(PROFONDEUR)));
-            gpu.octets.set(avant + u64::from(taille[0] * taille[1]) * 32);
         }
         let visible = |lot: &Lot| lot.objet == IMMOBILE || visibles.get(lot.objet as usize).is_some_and(|v| *v != 0);
 

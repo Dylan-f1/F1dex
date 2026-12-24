@@ -1,24 +1,64 @@
 //! Outils wgpu : création de textures et de tampons (avec le compte de la mémoire), niveaux de détail, matières et ciel
-//! fabriqués au chargement. Seulement des passes de rendu, jamais de calcul GPU : WebGL2 n'en a pas.
+//! fabriqués au chargement. Seulement des passes de rendu, pas de calcul GPU.
 
 use std::cell::Cell;
 use wgpu::util::DeviceExt;
 
-pub const COUCHES: u32 = 16;
+/// Matières du tableau : les couches 1 à 15. La couche 0, l'asphalte, a ses propres textures, plus fines.
+pub const COUCHES: u32 = 15;
 /// Taille d'une tuile de chaque matière, en mètres : donne l'échelle du relief.
-const METRES: [f32; COUCHES as usize] = [3.0, 4.0, 4.0, 3.0, 2.4, 3.2, 3.2, 3.2, 1.2, 3.2, 3.0, 2.0, 2.0, 3.0, 3.0, 9.0];
+const METRES: [f32; COUCHES as usize + 1] = [3.0, 4.0, 4.0, 3.0, 2.4, 3.2, 3.2, 3.2, 1.2, 3.2, 3.0, 2.0, 2.0, 3.0, 3.0, 9.0];
 pub const FORMAT_HAUTEUR: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
-pub const FORMAT_OMBRE: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+pub const FORMAT_SOL: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
+pub const FORMAT_OMBRE: wgpu::TextureFormat = wgpu::TextureFormat::Depth16Unorm;
+const FORMAT_IMAGE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+const FORMAT_RELIEF: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
+
+/// À quoi sert la mémoire comptée (rang dans `Gpu::octets`).
+#[derive(Clone, Copy)]
+pub enum Genre {
+    Matieres,
+    Ombres,
+    Cartes,
+    Images,
+    Maillages,
+    Ecran,
+}
 
 const BRUIT: &str = include_str!("shaders/bruit.wgsl");
 
 pub struct Gpu {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
-    /// Octets de textures et de tampons créés par ce module.
-    pub octets: Cell<u64>,
-    mips: wgpu::RenderPipeline,
+    /// Octets de textures et de tampons créés par ce module, par `Genre`.
+    pub octets: Cell<[u64; 6]>,
+    pub genre: Cell<Genre>,
+    fabrique: Fabrique,
     pub lisse: wgpu::Sampler,
+}
+
+/// Programmes « plein cadre », qui peignent matières, ciel et cartes une fois.
+pub struct Fabrique {
+    mips: wgpu::RenderPipeline,
+    relief: wgpu::RenderPipeline,
+    couches: Vec<wgpu::RenderPipeline>,
+    ciel: wgpu::RenderPipeline,
+    occlusion: wgpu::RenderPipeline,
+    couverture: wgpu::RenderPipeline,
+}
+
+impl Fabrique {
+    pub fn nouvelle(d: &wgpu::Device) -> Self {
+        let matieres = module(d, "matieres", &format!("{BRUIT}{}", include_str!("shaders/matieres.wgsl")));
+        Self {
+            mips: pipeline_plein_cadre(d, "mips", include_str!("shaders/mips.wgsl"), &[FORMAT_IMAGE]),
+            relief: pipeline_plein_cadre(d, "relief", include_str!("shaders/relief.wgsl"), &[FORMAT_IMAGE]),
+            couches: (0..=COUCHES).map(|c| pipeline_variante(d, &matieres, &[("COUCHE", f64::from(c))], &[FORMAT_IMAGE, FORMAT_RELIEF])).collect(),
+            ciel: pipeline_plein_cadre(d, "ciel", &format!("{BRUIT}{}", include_str!("shaders/ciel.wgsl")), &[FORMAT_IMAGE]),
+            occlusion: pipeline_plein_cadre(d, "occlusion", include_str!("shaders/occlusion.wgsl"), &[FORMAT_IMAGE]),
+            couverture: pipeline_plein_cadre(d, "couverture", include_str!("shaders/couverture.wgsl"), &[FORMAT_HAUTEUR]),
+        }
+    }
 }
 
 /// Une passe « plein cadre » : ce qu'elle lit et où elle écrit.
@@ -30,25 +70,31 @@ pub struct Passe<'a> {
 
 impl Gpu {
     pub fn nouveau(device: wgpu::Device, queue: wgpu::Queue) -> Self {
-        let mips = pipeline_plein_cadre(&device, "mips", include_str!("shaders/mips.wgsl"), &[wgpu::TextureFormat::Rgba8Unorm]);
+        let fabrique = Fabrique::nouvelle(&device);
         let lisse = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
-        Self { device, queue, octets: Cell::new(0), mips, lisse }
+        Self { device, queue, octets: Cell::default(), genre: Cell::new(Genre::Matieres), fabrique, lisse }
+    }
+
+    fn compter(&self, octets: u64) {
+        let mut comptes = self.octets.get();
+        comptes[self.genre.get() as usize] += octets;
+        self.octets.set(comptes);
     }
 
     pub fn tampon(&self, contenu: &[u8], usage: wgpu::BufferUsages) -> wgpu::Buffer {
-        self.octets.set(self.octets.get() + contenu.len() as u64);
+        self.compter(contenu.len() as u64);
         self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: contenu, usage: usage | wgpu::BufferUsages::COPY_DST })
     }
 
     pub fn texture(&self, format: wgpu::TextureFormat, taille: [u32; 3], niveaux: u32, echantillons: u32, usage: wgpu::TextureUsages) -> wgpu::Texture {
         let points = u64::from(taille[0]) * u64::from(taille[1]) * u64::from(taille[2]) * u64::from(echantillons);
         let octets = points * u64::from(format.block_copy_size(None).unwrap_or(4));
-        self.octets.set(self.octets.get() + if niveaux > 1 { octets * 4 / 3 } else { octets });
+        self.compter(if niveaux > 1 { octets * 4 / 3 } else { octets });
         self.device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d { width: taille[0], height: taille[1], depth_or_array_layers: taille[2] },
@@ -58,8 +104,7 @@ impl Gpu {
             format,
             usage,
             view_formats: &[],
-            // Un tableau de textures doit être créé comme tel en WebGL2, même avec une seule couche.
-            texture_binding_view_dimension: (taille[2] > 1).then_some(wgpu::TextureViewDimension::D2Array),
+            texture_binding_view_dimension: None,
         })
     }
 
@@ -81,7 +126,7 @@ impl Gpu {
             let vue = |n| texture.create_view(&wgpu::TextureViewDescriptor { base_mip_level: n, mip_level_count: Some(1), ..Default::default() });
             let (source, cible) = (vue(niveau - 1), vue(niveau));
             let entrees = [wgpu::BindingResource::TextureView(&source), wgpu::BindingResource::Sampler(&self.lisse)];
-            self.plein_cadre(encodeur, &Passe { pipeline: &self.mips, entrees: &entrees, cibles: &[&cible] });
+            self.plein_cadre(encodeur, &Passe { pipeline: &self.fabrique.mips, entrees: &entrees, cibles: &[&cible] });
         }
     }
 
@@ -108,35 +153,46 @@ impl Gpu {
         self.queue.submit([encodeur.finish()]);
     }
 
-    /// Les seize matières, peintes par la carte graphique : [couleur + masque, relief + rugosité + creux].
-    pub fn matieres(&self, taille: u32) -> [wgpu::Texture; 2] {
-        let (format, format_hauteur) = (wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureFormat::Rg32Float);
-        let source = module(&self.device, "matieres", &format!("{BRUIT}{}", include_str!("shaders/matieres.wgsl")));
-        let relief = pipeline_plein_cadre(&self.device, "relief", include_str!("shaders/relief.wgsl"), &[format]);
+    /// Les seize matières, peintes par la carte graphique : [couleur + masque, relief + rugosité + creux], d'abord l'asphalte
+    /// (`taille_route`, vu de tout près), puis le tableau des quinze autres (`taille`).
+    pub fn matieres(&self, taille_route: u32, taille: u32) -> [wgpu::Texture; 4] {
+        let [a, b] = self.peindre_couches(taille_route, 0..1);
+        let [c, d] = self.peindre_couches(taille, 1..COUCHES + 1);
+        [a, b, c, d]
+    }
+
+    fn peindre_couches(&self, taille: u32, couches: std::ops::Range<u32>) -> [wgpu::Texture; 2] {
+        let (format, format_hauteur) = (FORMAT_IMAGE, FORMAT_RELIEF);
+        let premiere = couches.start;
         let niveaux = 32 - taille.leading_zeros();
-        let tableau = || self.texture(format, [taille, taille, COUCHES], niveaux, 1, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
+        // La couche 14 (bruits) n'a pas de relief, la 15 (vagues) n'a pas de couleur : le relief de la 15 prend la place de la 14.
+        let etages = (couches.end - premiere).min(COUCHES - 1);
+        let tableau = || self.texture(format, [taille, taille, etages], niveaux, 1, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
         let sortie = [tableau(), tableau()];
-        // Chaque couche passe par des textures simples : WebGL2 ne sait pas lire une couche seule d'un tableau.
+        // Chaque couche passe par des textures simples, puis est copiée à sa place dans le tableau.
         let avant = self.octets.get();
         let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
         let essai = [0, 1].map(|_| self.texture(format, [taille, taille, 1], niveaux, 1, usage));
         let hauteurs = self.texture(format_hauteur, [taille, taille, 1], 1, 1, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT);
         let vue_hauteurs = hauteurs.create_view(&Default::default());
-        for (couche, metres) in METRES.into_iter().enumerate() {
-            let pipeline = pipeline_variante(&self.device, &source, &[("COUCHE", couche as f64)], &[format, format_hauteur]);
+        for couche in couches {
+            let metres = METRES[couche as usize];
             let uniforme = self.tampon(bytemuck::cast_slice(&[metres / taille as f32, 0.0, 0.0, 0.0]), wgpu::BufferUsages::UNIFORM);
             let mut encodeur = self.device.create_command_encoder(&Default::default());
             let vues = [0, 1].map(|i| essai[i].create_view(&wgpu::TextureViewDescriptor { mip_level_count: Some(1), ..Default::default() }));
-            self.plein_cadre(&mut encodeur, &Passe { pipeline: &pipeline, entrees: &[], cibles: &[&vues[0], &vue_hauteurs] });
+            self.plein_cadre(&mut encodeur, &Passe { pipeline: &self.fabrique.couches[couche as usize], entrees: &[], cibles: &[&vues[0], &vue_hauteurs] });
             let entrees = [uniforme.as_entire_binding(), wgpu::BindingResource::TextureView(&vue_hauteurs)];
-            self.plein_cadre(&mut encodeur, &Passe { pipeline: &relief, entrees: &entrees, cibles: &[&vues[1]] });
-            for (source, cible) in essai.iter().zip(&sortie) {
+            self.plein_cadre(&mut encodeur, &Passe { pipeline: &self.fabrique.relief, entrees: &entrees, cibles: &[&vues[1]] });
+            for (rang, (source, cible)) in essai.iter().zip(&sortie).enumerate() {
+                if (couche, rang) == (14, 1) || (couche, rang) == (15, 0) {
+                    continue;
+                }
                 self.reduire(&mut encodeur, source);
                 for niveau in 0..niveaux {
                     let cote = (taille >> niveau).max(1);
                     encodeur.copy_texture_to_texture(
                         wgpu::TexelCopyTextureInfo { texture: source, mip_level: niveau, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-                        wgpu::TexelCopyTextureInfo { texture: cible, mip_level: niveau, origin: wgpu::Origin3d { x: 0, y: 0, z: couche as u32 }, aspect: wgpu::TextureAspect::All },
+                        wgpu::TexelCopyTextureInfo { texture: cible, mip_level: niveau, origin: wgpu::Origin3d { x: 0, y: 0, z: (couche - premiere).min(etages - 1) }, aspect: wgpu::TextureAspect::All },
                         wgpu::Extent3d { width: cote, height: cote, depth_or_array_layers: 1 },
                     );
                 }
@@ -151,13 +207,21 @@ impl Gpu {
     /// Ciel peint une fois ; `reglage` : 28 nombres (structure Ciel de shaders/ciel.wgsl).
     pub fn ciel(&self, reglage: &[f32], taille: [u32; 2]) -> wgpu::Texture {
         let format = wgpu::TextureFormat::Rgba8Unorm;
-        let pipeline = pipeline_plein_cadre(&self.device, "ciel", &format!("{BRUIT}{}", include_str!("shaders/ciel.wgsl")), &[format]);
         let texture = self.texture(format, [taille[0], taille[1], 1], 9, 1, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT);
         let uniforme = self.tampon(bytemuck::cast_slice(reglage), wgpu::BufferUsages::UNIFORM);
         let vue = texture.create_view(&wgpu::TextureViewDescriptor { mip_level_count: Some(1), ..Default::default() });
         let mut encodeur = self.device.create_command_encoder(&Default::default());
-        self.plein_cadre(&mut encodeur, &Passe { pipeline: &pipeline, entrees: &[uniforme.as_entire_binding()], cibles: &[&vue] });
+        self.plein_cadre(&mut encodeur, &Passe { pipeline: &self.fabrique.ciel, entrees: &[uniforme.as_entire_binding()], cibles: &[&vue] });
         self.reduire(&mut encodeur, &texture);
+        self.queue.submit([encodeur.finish()]);
+        texture
+    }
+
+    /// Ce qui couvre (shaders/couverture.wgsl), à partir de la carte des hauteurs de la ville, à la même taille.
+    pub fn couverture(&self, hauts: &wgpu::TextureView, taille: u32) -> wgpu::Texture {
+        let texture = self.texture(FORMAT_HAUTEUR, [taille, taille, 1], 1, 1, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT);
+        let mut encodeur = self.device.create_command_encoder(&Default::default());
+        self.plein_cadre(&mut encodeur, &Passe { pipeline: &self.fabrique.couverture, entrees: &[wgpu::BindingResource::TextureView(hauts)], cibles: &[&texture.create_view(&Default::default())] });
         self.queue.submit([encodeur.finish()]);
         texture
     }
@@ -165,7 +229,6 @@ impl Gpu {
     /// Part de ciel visible à quatre hauteurs (shaders/occlusion.wgsl), à partir des deux cartes de hauteurs.
     pub fn occlusion(&self, plan: [f32; 4], hauts: &wgpu::TextureView, sols: &wgpu::TextureView, taille: u32) -> wgpu::Texture {
         let format = wgpu::TextureFormat::Rgba8Unorm;
-        let pipeline = pipeline_plein_cadre(&self.device, "occlusion", include_str!("shaders/occlusion.wgsl"), &[format]);
         let texture = self.texture(format, [taille, taille, 1], 1, 1, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT);
         let uniforme = self.tampon(bytemuck::cast_slice(&plan), wgpu::BufferUsages::UNIFORM);
         let vue = texture.create_view(&Default::default());
@@ -176,7 +239,7 @@ impl Gpu {
             wgpu::BindingResource::TextureView(sols),
             wgpu::BindingResource::Sampler(&self.lisse),
         ];
-        self.plein_cadre(&mut encodeur, &Passe { pipeline: &pipeline, entrees: &entrees, cibles: &[&vue] });
+        self.plein_cadre(&mut encodeur, &Passe { pipeline: &self.fabrique.occlusion, entrees: &entrees, cibles: &[&vue] });
         self.queue.submit([encodeur.finish()]);
         texture
     }

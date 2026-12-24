@@ -7,12 +7,14 @@
 //   node engine/scripts/banc-rendu.mjs interface <dossier> [--largeurs 1440]    HUD, pause, reprise, plein écran, quitter, revenir
 //   node engine/scripts/banc-rendu.mjs changements <dossier>                    écurie puis circuit changés entre deux conduites
 //   node engine/scripts/banc-rendu.mjs repli <dossier>                          sans WebGPU, puis avec le .wasm bloqué
+//   node engine/scripts/banc-rendu.mjs stand <dossier>                          un arrêt complet, joué au clavier depuis la voie
 //   node engine/scripts/banc-rendu.mjs garage <dossier>                         le jeu par défaut, sans rien du rendu Rust
 //
 // Lieu : un nom de LIEUX ou une abscisse (m), vue du jeu. Avec `@`, la caméra est posée ailleurs, la même pour les deux
 // dessins : `900@haut` (110 m au-dessus), `900@-90` (de la piste, tournée de 90° à droite), `900@route` (4,5 m au-dessus),
 // `900@de-30` (depuis 30 m sur le côté, regard vers la piste),
-// `0@box` (les mécaniciens devant le garage du joueur). `--touche KeyT` : touche pressée après le départ.
+// `0@box` (les mécaniciens devant le garage du joueur). `--touche KeyT` : touche pressée après le départ ; `--sans-barre` : la barre
+// de défilement de la page n'est pas sur l'image.
 //
 // Mesures : les modes alternent (A B A B), une page neuve à chaque fois, même trajet imposé à la même vitesse.
 
@@ -162,6 +164,7 @@ const arrondi = (x, n = 2) => (x === null || Number.isNaN(x) ? null : +x.toFixed
 try {
   await envoyer('Page.enable'); await envoyer('Runtime.enable'); await envoyer('Log.enable')
   await envoyer('Page.addScriptToEvaluateOnNewDocument', { source: 'delete Element.prototype.requestFullscreen; delete Element.prototype.webkitRequestFullscreen' })
+  if (reste.includes('--sans-barre')) await envoyer('Emulation.setScrollbarsHidden', { hidden: true })
   if (option('avant')) await envoyer('Page.addScriptToEvaluateOnNewDocument', { source: readFileSync(option('avant'), 'utf8') }) // sonde à la demande
   const modes = option('modes', 'js,rust').split(',')
   if (action === 'captures') {
@@ -182,7 +185,8 @@ try {
           writeFileSync(join(sortie, `${lieu.replace('@', '-vue')}-${mode}-${largeur}.png`), Buffer.from(data, 'base64'))
         }
         if (option('touche')) await presser() // le jeu retient le réglage : on le remet comme avant pour le passage suivant
-        const { recensement, ...mesures } = await js('window.__rendu.mesures')
+        const { recensement, images, ...mesures } = await js('window.__rendu.mesures')
+        if (reste.includes('--images')) console.log(JSON.stringify(images))
         if (recensement) writeFileSync(join(sortie, `recensement-${largeur}.json`), JSON.stringify(recensement, null, 1))
         console.log(JSON.stringify({ mode, largeur, attente, mesures, comptes: await js('window.__rendu.comptes()'), console: console_ }))
       }
@@ -267,17 +271,38 @@ try {
       if (cas === 'wasm-bloque') await envoyer('Network.setBlockedURLs', { urls: ['*paddock_rendu_bg.wasm*'] })
       else {
         await envoyer('Network.setBlockedURLs', { urls: [] })
-        await envoyer('Page.addScriptToEvaluateOnNewDocument', { source: "delete Navigator.prototype.gpu; const vrai = HTMLCanvasElement.prototype.getContext; if (!location.search.includes('webgl2=oui')) HTMLCanvasElement.prototype.getContext = function (genre, ...suite) { return this.getAttribute('aria-hidden') && genre === 'webgl2' ? null : vrai.call(this, genre, ...suite) }" })
+        await envoyer('Page.addScriptToEvaluateOnNewDocument', { source: 'delete Navigator.prototype.gpu' })
       }
-      for (const plus of cas === 'sans-webgpu' ? ['', '&webgl2=oui'] : ['']) {
-        await conduire('rust', 1440, plus)
+      {
+        const attente = await conduire('rust', 1440, '')
         await pause(1500)
         const { data } = await envoyer('Page.captureScreenshot', { format: 'png' })
-        writeFileSync(join(sortie, `repli-${cas}${plus ? '-webgl2' : ''}.png`), Buffer.from(data, 'base64'))
+        writeFileSync(join(sortie, `repli-${cas}.png`), Buffer.from(data, 'base64'))
         const { recensement, ...mesures } = await js('window.__rendu.mesures')
-        console.log(JSON.stringify({ cas: cas + plus, objetsLus: recensement ? Object.values(recensement).length : 0, mesures, toiles: await js(`[...document.querySelectorAll('[role=img] canvas')].map((c) => (c.getAttribute('aria-hidden') ? 'rust ' : 'three ') + c.style.visibility)`), console: console_ }))
+        const wasm = await js(`performance.getEntriesByType('resource').filter((r) => r.name.includes('paddock_rendu')).map((r) => r.name)`)
+        console.log(JSON.stringify({ cas, attente, wasm, objetsLus: recensement ? Object.values(recensement).length : 0, mesures, toiles: await js(`[...document.querySelectorAll('[role=img] canvas')].map((c) => (c.getAttribute('aria-hidden') ? 'rust ' : 'three ') + c.style.visibility)`), console: console_ }))
       }
     }
+  } else if (action === 'stand') {
+    // La voiture est posée dans la voie, 45 m avant le box, puis rendue au jeu : limiteur, arrêt, mécaniciens et départ sont les siens.
+    mkdirSync(sortie, { recursive: true })
+    await conduire(modes.at(-1), 1440, option('plus', ''))
+    await vue(0, 'haut') // charge la piste
+    const { getPitLane } = await lib('pit-lane.js')
+    const voie = getPitLane(piste)
+    await jusqua(`!document.querySelector('[aria-label^="Feux de départ"]')`, 15000)
+    await js(`window.__rendu.poser(${voie.box - 45}, ${voie.sign * (piste.width / 2 + voie.dims.box)})`)
+    await pause(1200)
+    await envoyer('Input.dispatchKeyEvent', { type: 'keyDown', code: 'ArrowUp', key: 'ArrowUp', windowsVirtualKeyCode: 38 })
+    await js('window.__rendu.poser(null)')
+    const debut = Date.now()
+    for (let i = 0; i < Number(option('images', 8)); i += 1) {
+      const { data } = await envoyer('Page.captureScreenshot', { format: 'png' })
+      writeFileSync(join(sortie, `stand-${String(i).padStart(2, '0')}.png`), Buffer.from(data, 'base64'))
+      console.log(i, Date.now() - debut, 'ms', await js(`document.querySelector('[role=img]').parentElement.innerText.replace(/\\s+/g, ' ').slice(0, 160)`))
+    }
+    await envoyer('Input.dispatchKeyEvent', { type: 'keyUp', code: 'ArrowUp', key: 'ArrowUp', windowsVirtualKeyCode: 38 })
+    console.log(JSON.stringify({ moteur: await js('window.__rendu.mesures.moteur'), manques: await js('window.__rendu.mesures.manques'), console: console_ }))
   } else if (action === 'garage') {
     // Le jeu par défaut, sans réglage : capture du garage, console, et contrôle que rien du moteur Rust n'est chargé.
     mkdirSync(sortie, { recursive: true })

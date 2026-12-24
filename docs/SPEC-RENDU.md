@@ -3,6 +3,9 @@
 Rédigée le 2026-12-17 par Claude (chantier `rendu`), **avant le code** pour les sections 1 à 4. Les résultats sont en
 section 5, ajoutés après. **Dylan tranche** : le jeu par défaut ne change pas.
 
+> **Mise à jour du 2026-12-24.** Le repli WebGL2 est retiré : sans WebGPU, three.js continue. Le halo des projecteurs est
+> dessiné. Attente et mémoire ont été reprises : chiffres en section 6. Les sections 1 à 5 gardent le texte d'origine.
+
 ## 1. Question
 
 Un dessin en Rust (wgpu compilé en WASM, WebGPU avec repli WebGL2) peut-il donner un rendu nettement plus réaliste que
@@ -28,8 +31,8 @@ lib/ (décor calculé, JS ou noyau Rust)
 - **Frontière** : au chargement, des tableaux à plat (positions, normales, uv, couleurs, indices, matrices
   d'instances). À chaque image, un seul appel avec la caméra, le soleil, les matrices des objets qui bougent (voiture,
   roues, mécaniciens) et la visibilité.
-- **Un binaire, deux moteurs graphiques** : WebGPU, sinon WebGL2. `?rendu=rust-webgl` force le repli pour le tester. Donc
-  ni calcul GPU (*compute*) ni tampon de stockage : seulement ce que WebGL2 sait faire.
+- **WebGPU seul** depuis le 2026-12-24 (le repli WebGL2 figeait la page 58 s). L'adaptateur est cherché avant tout
+  téléchargement : sans WebGPU, three.js continue aussitôt.
 
 ### Techniques retenues (et pourquoi)
 
@@ -61,7 +64,7 @@ de porter aussi la construction des maillages et le chargement du `.glb`.
   raison) ; `tests/rendu-scene.test.js` échoue s'il en manque un ;
 - ville « riviera » (Monaco) : construite en Rust depuis `rues`, transmis par `components/drive-city.js` ; villes de tours,
   de pierre et de nuit : lues telles quelles dans la scène three.js ;
-- nuit, fenêtres allumées et écran animé de la Sphere repris ; halo des projecteurs (nuage de points) écarté ;
+- nuit, fenêtres allumées et écran animé de la Sphere repris ; halo des projecteurs dessiné comme dans three.js ;
 - la scène est relue quand un modèle `.glb` arrive, ou quand le circuit change.
 
 ## 4. Critères de réussite, écrits avant le code
@@ -152,3 +155,16 @@ page, et il pèse environ 845 Ko du binaire à lui seul. Il n'a pas été mesur�
 Réserves sur les mesures : elles ont été prises avec le binaire non optimisé (avant `wasm-opt`) et avant la reprise du
 grain de l'asphalte ; la mémoire GPU est le compte tenu par le moteur, pas une mesure du navigateur.
 
+
+## 6. Reprise du 2026-12-24 (chantier `rendu-design`)
+
+Détail, captures et chiffres : `design/2026-12-24/rendu-design/RAPPORT.md`.
+
+- **F7, mémoire** : moins de 200 Mo à 1440 px sur les quatre circuits mesurés (402 à 408 avant). Critère tenu.
+- **F6, attente à froid** : les programmes de la carte graphique sont préparés ensemble, à côté de la page. À froid, Rust attend moins que
+  three.js (5,4 et 6,8 s contre 8,9 et 9,5 s) : tenu. À chaud, 1,0 à 2,4 s de plus que three.js pour 1 s permise : **manqué**.
+- **F1 et F2, fluidité** : en ville, carte graphique 1,24 fois three.js et davantage d'images lentes : **manqués**. Au port, carte
+  graphique à égalité, F2 manqué sur les images les plus lentes. Le chantier n'a pas changé ce coût (ancienne version mesurée à la suite).
+- **F5, poids** : WebGPU seul, sans repli WebGL2.
+- Carte `couverture.wgsl` : ce qui couvre un point est le plus bas de ses voisins, pour que le ras d'un mur ne passe plus pour un abri.
+- Variantes temporaires `&essai=` : `lib/rendu-essais.js`, à retirer après le choix de Dylan.
