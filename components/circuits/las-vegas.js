@@ -10,13 +10,10 @@ import { placeMany, poseMatrix } from '../drive-models'
 import { lightWindows } from '../drive-night'
 import { ATLAS_SIZE, towerAtlasTexture } from '../drive-textures'
 
-// Essai de choix, à retirer après le choix de Dylan : `/garage?decor=las-vegas&sculta=1` ajoute à la Sphere un treillis et une
-// base faits avec Sculta, `&sculta=2` la base seule (boule lisse). Sans réglage : le dessin en code, inchangé. Source
-// scripts/models/las-vegas-sphere.sculta.
+// Base de la Sphere, boule lisse (choix 3 B de Dylan, 2026-12-24), source scripts/models/las-vegas-sphere.sculta. Régénérer
+// (version fixée : la 0.5.0 découpe la base autrement) : npx -y sculta-3d@0.4.7 eval --strict --scene --out
+// public/models/las-vegas-sphere.glb scripts/models/las-vegas-sphere.sculta
 const SPHERE_MODEL_URL = '/models/las-vegas-sphere.glb'
-const SCULTA = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('sculta')
-const LATTICE = SCULTA === '1'
-const SCREEN_RADIUS = 77.6 // m : la boule sous le treillis, dont l'extérieur est à 78,5 m
 
 const STOREY = 3.2 // m : hauteur d'un étage de la texture de mur-rideau (comme les immeubles de la ville)
 const PODIUM = 9 // m : socle bas des casinos (salles de jeu, galeries) au pied des tours, jugement de Claude
@@ -91,15 +88,15 @@ export default function builders(kit) {
     animate(screen.update)
     const ball = new THREE.SphereGeometry(radius, 64, 40)
     resources.push(ball)
-    const trial = LATTICE || SCULTA === '2' ? sphereModel(screen.material, { ...centre, rotation, y: high }, high + height - radius, ball) : null
-    const into = trial?.batch ?? batch
+    // Dessin en code (boule et socle) : montré tant que le modèle n'est pas chargé, ou si son fichier ne charge pas.
+    const into = sphereModel(screen.material, { ...centre, rotation, y: high }, high + height - radius, ball).batch
     into.add('lvScreen', ball, origin, { y: high + height - radius })
     const plinth = new THREE.CylinderGeometry(radius * 0.62, radius * 0.66, high - low + FOUNDATION + 4, 40)
     resources.push(plinth)
     into.add('paint', plinth, origin, { y: (low - FOUNDATION + high + 4) / 2 }, tone('#cfc9bd'))
   }
 
-  // Essai `?sculta=` : la boule et son écran animé restent en code, le modèle apporte le treillis et la base.
+  // La boule et son écran animé restent en code, le modèle apporte la base (socle, galerie vitrée, porches, rampe).
   function sphereModel(screen, site, middle, ball) {
     const model = swappable(SPHERE_MODEL_URL, null, {
       far: true, // silhouette : gardée jusqu'au bout de la brume, comme la boule en code
@@ -113,9 +110,7 @@ export default function builders(kit) {
             group.add(mesh)
           }
         }
-        const sphere = LATTICE ? new THREE.SphereGeometry(SCREEN_RADIUS, 64, 40) : ball
-        if (LATTICE) resources.push(sphere)
-        const globe = new THREE.Mesh(sphere, screen)
+        const globe = new THREE.Mesh(ball, screen)
         globe.position.set(site.x, middle, site.z)
         globe.rotation.y = site.rotation
         group.add(globe)
@@ -124,7 +119,6 @@ export default function builders(kit) {
         const glow = new THREE.MeshBasicMaterial({ vertexColors: true })
         resources.push(glow)
         add(['rampe'], glow, false)
-        if (LATTICE) add(['treillis-a', 'treillis-b', 'cercles'], materials.paint.material, false)
         return group
       },
     })

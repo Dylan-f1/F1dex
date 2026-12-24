@@ -25,10 +25,9 @@ const SPEC = Object.fromEntries(bakou.landmarks.map((landmark) => [landmark.id, 
 // réglage : le choix 4 B de Dylan (pierre miel et crème) est appliqué en dur ci-dessous.
 const FLAME_CHOICE = typeof window === 'undefined' ? 'A' : (new URLSearchParams(window.location.search).get('bakou') ?? 'A').toUpperCase()
 
-// Essai de choix, à retirer après le choix de Dylan : `/garage?decor=bakou&sculta=1` montre les remparts crénelés faits avec
-// Sculta (scripts/models/bakou-remparts.sculta). Sans réglage : le dessin en code, inchangé.
+// Modules des remparts crénelés (choix 4 A de Dylan, 2026-12-24), source scripts/models/bakou-remparts.sculta. Régénérer :
+// npx -y sculta-3d@0.4.7 eval --strict --scene --out public/models/bakou-remparts.glb scripts/models/bakou-remparts.sculta
 const RAMPART_MODEL_URL = '/models/bakou-remparts.glb'
-const SCULTA = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('sculta') === '1'
 
 // Calcaire des remparts, choix 4 B de Dylan : miel plus clair relevé au soleil (photo « Walls of the fortress… 3 » : ocre
 // sable ; photo « Baku Old City Wall Section » éclairée : miel). La texture module la clarté bloc par bloc.
@@ -157,7 +156,7 @@ function paverCanvas() {
 export default function builders(kit) {
   const { THREE, resources, batch: common, tone, footing, body, random, groundY, swappable, material, materials, shapes, FOUNDATION } = kit
 
-  // Lot où l'on dessine : le lot commun, ou celui du modèle à l'essai (`?sculta=1`), qu'il remplace une fois chargé.
+  // Lot où l'on dessine : le lot commun, ou celui du modèle des remparts, qui remplace ce dessin une fois chargé.
   let batch = common
   const textured = (canvas, repeat = true) => {
     const texture = new THREE.CanvasTexture(canvas)
@@ -336,8 +335,9 @@ export default function builders(kit) {
       }
     }
 
-    const trial = SCULTA && !low ? rampartModel(landmark, { middle, lower, kind, gate: Boolean(spec.gate) }) : null
-    if (trial) batch = trial.model.batch
+    // Rempart crénelé : le dessin en code ci-dessous reste montré tant que les modules ne sont pas chargés, ou s'ils ne chargent pas.
+    const modules = low ? null : rampartModel(landmark, { middle, lower, kind, gate: Boolean(spec.gate) })
+    if (modules) batch = modules.model.batch
     // Rempart : tronçons de 6 m posés chacun sur son sol.
     const ends = half - TOWER.radius - 0.3
     for (let x = -half; low && x < half; x += WALL.step) {
@@ -375,7 +375,7 @@ export default function builders(kit) {
     for (let k = 0; !low && k <= count; k += 1) towerAt.push(-ends + (2 * ends * k) / count)
     if (spec.gate) for (const x of [-6.2, 6.2]) if (!towerAt.some((other) => Math.abs(other - x) < 12)) towerAt.push(x)
     for (const x of towerAt) tower(origin, x, towerZ, groundAt(landmark, x, towerZ))
-    if (trial) trial.towers.push(...towerAt.map((x) => ({ x, z: towerZ })))
+    if (modules) modules.towers.push(...towerAt.map((x) => ({ x, z: towerZ })))
     batch = common
 
     // Maisons basses derrière le rempart (1 à `floors` étages, toits plats à parapet), en pierre comme le reste.
@@ -404,7 +404,7 @@ export default function builders(kit) {
     if (keepOut) maidenTower(landmark, origin, keepOut.z)
   }
 
-  // Essai `?sculta=1` : mur, tours et porte en modules, chacun posé à l'altitude de son sol (la pente est suivie comme en code).
+  // Mur, tours et porte en modules, chacun posé à l'altitude de son sol (la pente est suivie comme en code).
   // La longueur est partagée en tronçons égaux de 6 m environ. Pierre du jeu, projetée en mètres (enroulée sur les tours).
   function rampartModel(landmark, { middle, lower, kind, gate: withGate }) {
     const towers = []

@@ -1,5 +1,5 @@
 units("m")
-# Remparts de la vieille ville de Bakou, essai du 2026-12-22 visible avec `?sculta=1` (components/circuits/bakou.js, `rampart`).
+# Remparts de la vieille ville de Bakou, choix 4 A de Dylan du 2026-12-24 (components/circuits/bakou.js, `rampart`).
 # Modules posés un par un par le jeu, chacun à l'altitude de son sol : le rempart suit la pente comme la version en code.
 # Mêmes cotes que le code : mur de 6 m de long, 9 m de haut, 3 m d'épaisseur, fondation 1,5 m ; tour de 4,3 m de rayon au pied,
 # 3,9 m en haut, 12,6 m ; soutènement de 3,4 m. La pierre (texture) est posée au chargement par le jeu.
