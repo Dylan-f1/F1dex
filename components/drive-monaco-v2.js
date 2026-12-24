@@ -62,7 +62,7 @@ export function buildMonacoV2(THREE, road, resources) {
       }
     }
     const bark = keep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }))
-    const leaves = keep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true }))
+    const leaves = keep(new THREE.MeshStandardMaterial({ name: 'feuillage', vertexColors: true, roughness: 0.9, flatShading: true }))
     const part = new THREE.Group()
     batch.build(part, { 'trunk-scaled': { material: bark, cast: true }, leaves: { material: leaves, cast: true } }, resources)
     group.add(part)

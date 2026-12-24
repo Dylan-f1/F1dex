@@ -97,6 +97,10 @@ export function buildCity(THREE, road, resources) {
   const tank = new THREE.Color('#d8d4c8')
   const awnings = ['#8c2f2a', '#2f5d46', '#2d3f66', '#a8742c', '#6b6b66'].map((hex) => new THREE.Color(hex))
 
+  // Pour le dessin en Rust (`?rendu=rust`, components/rendu-pont.js), qui construit lui-même les immeubles « riviera » : ce qui
+  // vient d'être tiré pour chacun, et les petites pièces qu'il reprend telles quelles. Rien pour les autres styles.
+  const rues = towers || stone ? null : { immeubles: [], details: [], materials }
+
   for (const building of city) {
     if (building.landmark) continue // les repères ont leur propre dessin (drive-landmarks.js)
     const { x, z, rotation, length, depth, floors } = building
@@ -111,6 +115,10 @@ export function buildCity(THREE, road, resources) {
       high = Math.max(high, y)
     }
     const origin = { x, y: 0, z, rotation }
+    const detail = (name, part, colour) => {
+      batch.box(name, origin, part, colour)
+      rues?.details.push([name, origin, part, colour])
+    }
     tone.set(pick(floors > 9 ? palette.tall : palette.walls)).multiplyScalar(0.93 + random() * 0.12)
     const base = low - FOUNDATION
     const groundFloor = high + CITY.bay
@@ -124,20 +132,23 @@ export function buildCity(THREE, road, resources) {
     if (!towers && random() < 0.45) {
       const side = random() < 0.5 ? -1 : 1
       const reach = 1.4
-      batch.box('cloth', origin, { w: Math.min(length - 1, 4 + random() * 8), h: 0.06, d: reach, x: (random() - 0.5) * Math.max(0, length - 12), y: groundFloor - 0.5, z: side * (depth / 2 + reach / 2 - 0.05), tiltX: side * 0.32 }, pick(awnings))
+      detail('cloth', { w: Math.min(length - 1, 4 + random() * 8), h: 0.06, d: reach, x: (random() - 0.5) * Math.max(0, length - 12), y: groundFloor - 0.5, z: side * (depth / 2 + reach / 2 - 0.05), tiltX: side * 0.32 }, pick(awnings))
     }
     const top = groundFloor + upper
     const cornice = tone.clone().multiplyScalar(0.9)
     batch.box('paint', origin, { w: length + CORNICE.overhang * 2, h: CORNICE.height, d: depth + CORNICE.overhang * 2, y: top + CORNICE.height / 2 }, cornice)
     const roofBase = top + CORNICE.height
-    if (building.seed % 100 < gableShare) {
+    const pitched = building.seed % 100 < gableShare
+    const roof = pitched ? new THREE.Color(pick(palette.roofs)) : flat
+    rues?.immeubles.push({ x, z, rotation, length, depth, floors, low, high, wall: tone.clone(), roof, pitched })
+    if (pitched) {
       const geometry = gableGeometries(THREE, length, depth, gables, resources)
-      batch.add('roof', geometry.slopes, origin, { y: roofBase }, new THREE.Color(pick(palette.roofs)))
+      batch.add('roof', geometry.slopes, origin, { y: roofBase }, roof)
       batch.add('paint', geometry.gables, origin, { y: roofBase }, tone)
       // Cheminées : souches enduites qui dépassent du faîtage.
       const stacks = Math.floor(random() * 3)
       for (let stack = 0; stack < stacks; stack += 1) {
-        batch.box('paint', origin, { w: 0.7, h: geometry.rise + 1.1, d: 0.6, x: (random() - 0.5) * (length - 2), y: roofBase + (geometry.rise + 1.1) / 2, z: (random() - 0.5) * depth * 0.4 }, cornice)
+        detail('paint', { w: 0.7, h: geometry.rise + 1.1, d: 0.6, x: (random() - 0.5) * (length - 2), y: roofBase + (geometry.rise + 1.1) / 2, z: (random() - 0.5) * depth * 0.4 }, cornice)
       }
     } else {
       // Toit en terrasse : acrotère et un local technique.
@@ -151,15 +162,15 @@ export function buildCity(THREE, road, resources) {
       const units = 2 + Math.floor(random() * 4)
       for (let unit = 0; unit < units; unit += 1) {
         const w = 0.9 + random() * 1.4
-        batch.box('metal', origin, { w, h: 0.8 + random() * 0.6, d: 0.8 + random() * 0.5, x: (random() - 0.5) * (length - w - 1), y: roofBase + 0.5, z: (random() - 0.5) * (depth - 2) }, steel)
+        detail('metal', { w, h: 0.8 + random() * 0.6, d: 0.8 + random() * 0.5, x: (random() - 0.5) * (length - w - 1), y: roofBase + 0.5, z: (random() - 0.5) * (depth - 2) }, steel)
       }
       if (random() < 0.5) {
         const tx = -length * 0.25
         const tz = depth * 0.15
-        for (const [lx, lz] of [[-0.6, -0.6], [0.6, -0.6], [-0.6, 0.6], [0.6, 0.6]]) batch.box('metal', origin, { w: 0.1, h: 1.2, d: 0.1, x: tx + lx, y: roofBase + 0.6, z: tz + lz }, steel)
-        batch.box('paint', origin, { w: 1.6, h: 1.5, d: 1.6, x: tx, y: roofBase + 1.95, z: tz }, tank)
+        for (const [lx, lz] of [[-0.6, -0.6], [0.6, -0.6], [-0.6, 0.6], [0.6, 0.6]]) detail('metal', { w: 0.1, h: 1.2, d: 0.1, x: tx + lx, y: roofBase + 0.6, z: tz + lz }, steel)
+        detail('paint', { w: 1.6, h: 1.5, d: 1.6, x: tx, y: roofBase + 1.95, z: tz }, tank)
       }
-      if (random() < 0.4) batch.box('metal', origin, { w: 0.08, h: 3 + random() * 3, d: 0.08, x: (random() - 0.5) * length * 0.6, y: roofBase + 2.5, z: (random() - 0.5) * depth * 0.5 }, steel)
+      if (random() < 0.4) detail('metal', { w: 0.08, h: 3 + random() * 3, d: 0.08, x: (random() - 0.5) * length * 0.6, y: roofBase + 2.5, z: (random() - 0.5) * depth * 0.5 }, steel)
     }
   }
 
@@ -170,6 +181,7 @@ export function buildCity(THREE, road, resources) {
   })
   return {
     group,
+    rues,
     update(camera) {
       for (const { mesh, sphere } of spheres) mesh.visible = camera.position.distanceTo(sphere.center) - sphere.radius < REACH
     },

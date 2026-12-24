@@ -109,7 +109,7 @@ export function buildLandmarks(THREE, road, resources, fogFar = Infinity) {
     paint: { material: material({ roughness: 0.85 }), cast: true },
     roof: { material: material({ roughness: 0.6, metalness: 0.15, side: THREE.DoubleSide }), cast: true },
     cloth: { material: material({ roughness: 0.95, side: THREE.DoubleSide }), cast: true },
-    leaf: { material: material({ roughness: 1, side: THREE.DoubleSide }), cast: true },
+    leaf: { material: material({ name: 'feuillage', roughness: 1, side: THREE.DoubleSide }), cast: true },
     ground: { material: material({ roughness: 1 }), cast: false },
     water: { material: material({ roughness: 0.12, metalness: 0.1 }), cast: false },
     // Peinture satinée sans métal : sans carte d'environnement, le métal rendait les voitures presque noires.

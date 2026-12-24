@@ -175,7 +175,7 @@ export default function builders(kit) {
   materials.bakouStone = { material: material({ map: textured(stoneCanvas('rempart', { courses: [34, 62], blocks: [54, 128], mortar: '#5d5443', contrast: 1 })), roughness: 0.97 }), cast: true }
   materials.bakouFine = { material: material({ map: textured(stoneCanvas('vierge', { courses: [10, 17], blocks: [36, 92], mortar: '#4e463a', contrast: 0.8 })), roughness: 0.97 }), cast: true }
   materials.bakouPaver = { material: material({ map: textured(paverCanvas()), roughness: 0.95 }), cast: false }
-  materials.bakouLeaf = { material: material({ roughness: 1, side: THREE.DoubleSide }), cast: true }
+  materials.bakouLeaf = { material: material({ name: 'feuillage', roughness: 1, side: THREE.DoubleSide }), cast: true }
 
   // Point du repère local (x le long de la piste, z vers l'extérieur) en coordonnées du monde.
   const worldOf = (landmark, lx, lz) => {

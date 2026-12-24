@@ -180,13 +180,34 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
     const waters = buildWaters(THREE, road, resources) // plans d'eau hors Monaco (`water` du circuit)
     const guide = buildGuide(THREE, road, resources)
     guide.mesh.visible = showLine
-    group.add(sky.group, skyline.group, surfaces.group, guide.mesh, buildings.group, city.group, landmarks.group, harbour.group, tunnel.group, outskirts.group, pits.group, trees.group, monacoV2.group, night.group, waters.group)
+    // Tout le décor passe par `parties`, un rôle par groupe : le dessin en Rust les lit par ce nom (components/rendu-pont.js,
+    // `?rendu=rust`). Un nouveau groupe s'ajoute ici et dans PARTIES de lib/rendu-scene.js (un test le vérifie).
+    const parties = {
+      ciel: sky.group,
+      horizon: skyline.group,
+      piste: surfaces.group,
+      fleches: guide.mesh,
+      batiments: buildings.group,
+      ville: city.group,
+      reperes: landmarks.group,
+      port: harbour.group,
+      tunnel: tunnel.group,
+      abords: outskirts.group,
+      stands: pits.group,
+      arbres: trees.group,
+      monacoV2: monacoV2.group,
+      nuit: night.group,
+      eaux: waters.group,
+    }
+    group.add(...Object.values(parties))
     group.visible = active
     scene.add(group)
     return {
       group,
       resources,
       sun: sunVector(ambiance.sun, heading),
+      parties,
+      rues: city.rues ?? null,
       pits,
       guide,
       setColours(next) {
@@ -736,6 +757,16 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
     },
     setTouch(next) {
       Object.assign(touch, next)
+    },
+    // Pour le dessin en Rust et ses bancs d'essai seulement (`?rendu=…`, components/rendu-pont.js) : le décor affiché, et
+    // la voiture posée sur l'axe à l'abscisse `s`, caméra calée derrière.
+    decor() {
+      return visuals && { road, ambiance, sun: visuals.sun, group: visuals.group, parties: visuals.parties, rues: visuals.rues }
+    },
+    poser(s, speed = 0) {
+      const at = ((s % road.length) + road.length) % road.length
+      state = { ...createDriveState(road, { lights: false }), ...pointAt(road, at), s: at, travelled: at, speed, u: speed }
+      cameraHeading = state.heading
     },
     setSound(on) {
       audio.setMuted(!on)

@@ -10,6 +10,10 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Lien JS ↔ WASM généré par wasm-bindgen (npm run rendu) : pas écrit à la main.
+    "lib/moteur/**",
+    // Crate Rust : son dossier de compilation contient du JS généré.
+    "engine/**/target/**",
   ]),
 ]);
 

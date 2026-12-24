@@ -35,7 +35,7 @@ export default function builders(kit) {
   materials.lvGlass = { material: material({ map: glass, roughness: 0.55 }), cast: true }
   lightWindows(THREE, road, materials.lvGlass.material, 'tower', resources)
   const cell = () => [Math.floor(random() * ATLAS_SIZE), Math.floor(random() * ATLAS_SIZE)]
-  materials.lvWater = { material: material({ roughness: 1, metalness: 0 }), cast: false }
+  materials.lvWater = { material: material({ name: 'lisse', roughness: 1, metalness: 0 }), cast: false }
   materials.lvPalm = { material: material({ roughness: 0.9, side: THREE.DoubleSide }), cast: false }
   const trunkGeometry = new THREE.CylinderGeometry(0.16, 0.26, 1, 6)
   resources.push(trunkGeometry)

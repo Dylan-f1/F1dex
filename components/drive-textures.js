@@ -24,6 +24,12 @@ function drawing(name, width, height, draw) {
   return drawings.get(name)
 }
 
+// Nom du dessin d'un canevas (null s'il ne vient pas d'ici) : le dessin en Rust reconnaît ainsi les matières (lib/rendu-scene.js).
+export function drawingName(canvas) {
+  for (const [name, made] of drawings) if (made.canvas === canvas) return name
+  return null
+}
+
 function toTexture(THREE, { canvas, steps }, { repeat = true } = {}) {
   while (!steps.next().done) continue // termine ce qui n'a pas été préparé
   const texture = new THREE.CanvasTexture(canvas)
