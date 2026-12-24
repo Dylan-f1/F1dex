@@ -9,6 +9,7 @@ import { seededRandom } from '@/lib/noise'
 import { getTerrain } from '@/lib/terrain'
 import { buildersOf } from './circuits'
 import { createBatch } from './drive-batch'
+import { loadParts } from './drive-models'
 import { lightWindows } from './drive-night'
 import { ATLAS_SIZE, arcadeAtlasTexture, ashlarTexture, breakTiling, facadeAtlasTexture, facadeTexture, grassTexture, gravelTexture, pavementTexture, shopTexture, stoneAtlasTexture, stoneFacadeTexture, stoneShopTexture } from './drive-textures'
 
@@ -81,8 +82,11 @@ export function buildLandmarks(THREE, road, resources, fogFar = Infinity) {
   // Éléments animés (écran LED de la Sphere…) : `animate(fn)` enregistre `fn(camera)`, appelée à chaque image.
   const tickers = []
   const animate = (fn) => tickers.push(fn)
-  const swappable = (url, flat) => {
-    const model = { url, flat, batch: createBatch(THREE), site: null, fallback: [], scene: null }
+  // `site.radius` : rayon (m) retiré de la distance avant de cacher le modèle, comme pour les pièces en code (0 sans lui).
+  // `build(parts)` : pour un modèle posé en plusieurs exemplaires ou avec les matières du jeu, renvoie l'objet à montrer (déjà à
+  // sa place dans le monde) à partir de ses pièces (loadParts de components/drive-models.js). `far` : gardé jusqu'à `fogFar`.
+  const swappable = (url, flat, { build = null, far: distantModel = false } = {}) => {
+    const model = { url, flat, build, distant: distantModel, batch: createBatch(THREE), site: null, fallback: [], scene: null }
     models.push(model)
     return model
   }
@@ -207,7 +211,8 @@ export function buildLandmarks(THREE, road, resources, fogFar = Infinity) {
     model.batch.build(group, materials, resources)
     model.fallback = group.children.slice(before)
   }
-  const culled = [...group.children]
+  const kept = new Set(models.filter((model) => model.distant).flatMap((model) => model.fallback))
+  const culled = group.children.filter((mesh) => !kept.has(mesh))
   if (far !== near) far.build(group, materials, resources)
   const bound = (mesh) => {
     mesh.geometry.computeBoundingSphere()
@@ -221,6 +226,20 @@ export function buildLandmarks(THREE, road, resources, fogFar = Infinity) {
     let gone = false
     resources.push({ dispose: () => { gone = true } }) // le circuit a changé pendant le chargement
     try {
+      if (model.build) {
+        const parts = await loadParts(THREE, model.url)
+        const geometries = Object.values(parts).map((part) => part.geometry)
+        if (gone) {
+          for (const geometry of geometries) geometry.dispose()
+          return
+        }
+        resources.push(...geometries)
+        const built = model.build(parts)
+        for (const mesh of model.fallback) group.remove(mesh)
+        group.add(built)
+        model.scene = built
+        return
+      }
       const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js')
       const { scene } = await new GLTFLoader().loadAsync(model.url)
       const own = []
@@ -250,7 +269,7 @@ export function buildLandmarks(THREE, road, resources, fogFar = Infinity) {
     update(camera) {
       for (const { mesh, sphere } of spheres) mesh.visible = camera.position.distanceTo(sphere.center) - sphere.radius < REACH
       for (const { mesh, sphere } of distant) mesh.visible = camera.position.distanceTo(sphere.center) < fogFar
-      for (const { scene } of models) if (scene) scene.visible = camera.position.distanceTo(scene.position) < REACH
+      for (const { scene, site, distant } of models) if (scene) scene.visible = camera.position.distanceTo(site) - (site.radius ?? 0) < (distant ? fogFar : REACH)
       for (const tick of tickers) tick(camera)
     },
   }

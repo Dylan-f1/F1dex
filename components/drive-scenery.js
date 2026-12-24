@@ -10,6 +10,7 @@ import { heightAt } from '@/lib/relief'
 import { getTerrain } from '@/lib/terrain'
 import { createBatch } from './drive-batch'
 import { createGarageMaterials, furnishGarage } from './drive-garage'
+import { loadPitBlocks } from './drive-pit-blocks'
 import { createStandKit } from './drive-stand-kit'
 import { adTexture, boardTexture, breakTiling, concreteTexture } from './drive-textures'
 
@@ -51,6 +52,9 @@ export function buildScenery(THREE, road, resources) {
   const random = seededRandom(`public:${road.key}`)
   const pick = (list) => list[Math.floor(random() * list.length)]
   const batch = createBatch(THREE)
+  // Gros œuvre des garages de Monaco : dans son propre lot, remplacé par le modèle une fois chargé (drive-pit-blocks.js).
+  // Ailleurs, c'est le lot commun : rien ne change.
+  const shell = scenery.pit?.blocks ? createBatch(THREE) : batch
   // Point à `along` mètres du centre d'une construction, dans le sens de sa longueur, posé au sol.
   const placed = (spot, along = 0) => {
     const x = spot.x + along * Math.cos(spot.rotation)
@@ -229,8 +233,8 @@ export function buildScenery(THREE, road, resources) {
       // droite s'écarte du bâtiment. Puis l'arrière plein.
       const sill = road.relief ? 0.07 : 0.004 // m au-dessus du pied du tronçon
       batch.box('concrete', origin, { w: size, h: 0.04, d: pit.depth - rear, y: sill - 0.02, z: front + (pit.depth - rear) / 2, tiltZ: slope }, stoneDark, 3)
-      batch.box('concrete', origin, { w: size, h: ground + footing, d: rear, y: (ground - footing) / 2, z: back - rear / 2 }, stone, 3)
-      batch.box('concrete', origin, { w: size, h: 0.45, d: pit.depth - rear, y: ground - 0.22, z: front + (pit.depth - rear) / 2 }, white, 3)
+      shell.box('concrete', origin, { w: size, h: ground + footing, d: rear, y: (ground - footing) / 2, z: back - rear / 2 }, stone, 3)
+      shell.box('concrete', origin, { w: size, h: 0.45, d: pit.depth - rear, y: ground - 0.22, z: front + (pit.depth - rear) / 2 }, white, 3)
       const start = allBays.findIndex((bay) => bay.chunk === chunk)
       const inChunk = allBays.filter((bay) => bay.chunk === chunk)
       const bays = inChunk.length
@@ -257,29 +261,29 @@ export function buildScenery(THREE, road, resources) {
       // Entre les garages : un poteau en façade et une cloison sombre en retrait, pour voir la profondeur.
       for (let pillar = 0; pillar <= bays; pillar += 1) {
         const x = Math.max(-size / 2 + 0.2, Math.min(size / 2 - 0.2, -size / 2 + pillar * width))
-        batch.box('concrete', origin, { w: 0.4, h: ground + footing, d: 0.4, x, y: (ground - footing) / 2, z: front + 0.22 }, white, 3)
+        shell.box('concrete', origin, { w: 0.4, h: ground + footing, d: 0.4, x, y: (ground - footing) / 2, z: front + 0.22 }, white, 3)
         // Pas de cloison entre les deux garages de la voiture : ils n'en font qu'un.
         if (mine(start + pillar - 1) && mine(start + pillar)) continue
         batch.box('shade', origin, { w: 0.12, h: ground + 0.05, d: pit.depth - rear - 1.4, x, y: (ground - 0.95) / 2, z: back - rear - (pit.depth - rear - 1.4) / 2 }, colour('#565d67'))
       }
       // Étage : balcon, baies vitrées en retrait, meneaux, toit débordant et garde-corps.
-      batch.box('concrete', origin, { w: size, h: 0.18, d: 1.3, y: ground + 0.09, z: front + 0.65 }, white, 3)
-      batch.box('paint', origin, { w: size, h: upper, d: pit.depth - 1.8, y: ground + upper / 2, z: back - (pit.depth - 1.8) / 2 }, white)
-      batch.box('glass', origin, { w: size, h: upper - 0.9, d: 0.12, y: ground + 0.25 + (upper - 0.9) / 2, z: front + 1.72 }, colour('#4d6d86'))
+      shell.box('concrete', origin, { w: size, h: 0.18, d: 1.3, y: ground + 0.09, z: front + 0.65 }, white, 3)
+      shell.box('paint', origin, { w: size, h: upper, d: pit.depth - 1.8, y: ground + upper / 2, z: back - (pit.depth - 1.8) / 2 }, white)
+      shell.box('glass', origin, { w: size, h: upper - 0.9, d: 0.12, y: ground + 0.25 + (upper - 0.9) / 2, z: front + 1.72 }, colour('#4d6d86'))
       for (let x = -size / 2; x <= size / 2 + 0.01; x += size / Math.round(size / 2.5)) {
-        batch.box('metal', origin, { w: 0.1, h: upper - 0.7, d: 0.14, x, y: ground + 0.15 + (upper - 0.7) / 2, z: front + 1.66 }, dark)
+        shell.box('metal', origin, { w: 0.1, h: upper - 0.7, d: 0.14, x, y: ground + 0.15 + (upper - 0.7) / 2, z: front + 1.66 }, dark)
       }
-      batch.box('metal', origin, { w: size, h: 0.07, d: 0.07, y: ground + 1.15, z: front + 0.08 }, steel)
-      batch.box('paint', origin, { w: size, h: 0.32, d: pit.depth, y: roofY + 0.16, z: 0 }, white)
-      batch.box('paint', origin, { w: size, h: 0.18, d: 0.08, y: roofY + 0.18, z: front - 0.01 }, red)
-      batch.box('metal', origin, { w: size, h: 0.08, d: 0.08, y: roofY + 1.35, z: front + 0.15 }, steel)
+      shell.box('metal', origin, { w: size, h: 0.07, d: 0.07, y: ground + 1.15, z: front + 0.08 }, steel)
+      shell.box('paint', origin, { w: size, h: 0.32, d: pit.depth, y: roofY + 0.16, z: 0 }, white)
+      shell.box('paint', origin, { w: size, h: 0.18, d: 0.08, y: roofY + 0.18, z: front - 0.01 }, red)
+      shell.box('metal', origin, { w: size, h: 0.08, d: 0.08, y: roofY + 1.35, z: front + 0.15 }, steel)
       for (let x = -size / 2 + 0.3; x < size / 2; x += 1.9) {
-        batch.box('metal', origin, { w: 0.06, h: 1, d: 0.06, x, y: roofY + 0.82, z: front + 0.15 }, steel)
-        batch.box('metal', origin, { w: 0.05, h: 1, d: 0.05, x, y: ground + 0.65, z: front + 0.08 }, steel)
+        shell.box('metal', origin, { w: 0.06, h: 1, d: 0.06, x, y: roofY + 0.82, z: front + 0.15 }, steel)
+        shell.box('metal', origin, { w: 0.05, h: 1, d: 0.05, x, y: ground + 0.65, z: front + 0.08 }, steel)
       }
       // Équipements de toiture.
       for (let x = -size / 2 + 2.5; x < size / 2 - 2; x += 6.5) {
-        batch.box('metal', origin, { w: 1.4 + random() * 1.6, h: 0.5 + random() * 0.7, d: 1.6, x, y: roofY + 0.75, z: back - 2.4 }, steel)
+        shell.box('metal', origin, { w: 1.4 + random() * 1.6, h: 0.5 + random() * 0.7, d: 1.6, x, y: roofY + 0.75, z: back - 2.4 }, steel)
       }
       // Tour de contrôle à une extrémité.
       if (chunk === 0) {
@@ -452,6 +456,11 @@ export function buildScenery(THREE, road, resources) {
   }
 
   batch.build(group, { ...materials, ...kit.materials }, resources)
+  if (shell !== batch) {
+    const before = group.children.length
+    shell.build(group, materials, resources)
+    loadPitBlocks(THREE, { group, ...playerGarage(road), fallback: group.children.slice(before), materials, resources })
+  }
 
   return {
     group,

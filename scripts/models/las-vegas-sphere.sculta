@@ -1,0 +1,33 @@
+units("m")
+# Sphere de Las Vegas (Wikipédia en : 157 m de large, 112 m de haut), essai du 2026-12-22 visible avec `?sculta=1` (treillis) ou
+# `?sculta=2` (boule lisse) : components/circuits/las-vegas.js. Mêmes cotes que le code : rayon 78,5 m, centre à 33,5 m du sol.
+# La boule et son écran animé restent en code (la boule passe à 77,6 m de rayon sous le treillis). Ici : ce que le code n'a pas,
+# l'exosphère en treillis et la base (socle, galerie vitrée, porches). Origine : centre de la boule, au sol. y > 0 : côté piste.
+# Tout tient dans l'emprise de 157 m. Forme de la base, pas du treillis : jugement de Claude, plans [À FOURNIR]. Aucune marque.
+
+# Exosphère : cercles horizontaux et deux nappes de tubes en spirale croisées (triangles), rayon extérieur 78,5 m.
+def px(r, a, t) = r * cos(a) * cos(t)
+def py(r, a, t) = r * cos(a) * sin(t)
+_r = 78.15
+_spire = sweep([(0.28, 0), (0, 0.28), (-0.28, 0), (0, -0.28)], [(px(_r, (-16 + i * 6) * pi / 180, i * 7.5 * pi / 180), py(_r, (-16 + i * 6) * pi / 180, i * 7.5 * pi / 180), 33.5 + _r * sin((-16 + i * 6) * pi / 180)) for i in range(17)])
+_spire_b = sweep([(0.28, 0), (0, 0.28), (-0.28, 0), (0, -0.28)], [(px(_r, (-16 + i * 6) * pi / 180, -i * 7.5 * pi / 180), py(_r, (-16 + i * 6) * pi / 180, -i * 7.5 * pi / 180), 33.5 + _r * sin((-16 + i * 6) * pi / 180)) for i in range(17)])
+treillis_a = _spire | radial(24, r=0) | mat("treillis-a", color=(0.10, 0.11, 0.13), roughness=0.6)
+treillis_b = _spire_b | radial(24, r=0) | mat("treillis-b", color=(0.10, 0.11, 0.13), roughness=0.6)
+cercles = union([torus(_r * cos((-16 + i * 12) * pi / 180), 0.26, segs=60, rings=4) | move(0, 0, 33.5 + _r * sin((-16 + i * 12) * pi / 180)) for i in range(9)]) | mat("cercles", color=(0.10, 0.11, 0.13), roughness=0.6)
+
+# Base : deux marches, 48 piles, couronne haute, trois porches (un vers la piste).
+_marche_a = pipe(78.0, 69, 4.2) | move(0, 0, -0.9)
+_marche_b = pipe(76.6, 69, 1.2) | move(0, 0, 1.8)
+_piles = box(1.0, 0.8, 4.4, at=(0, 75.3, 4.5)) | radial(48, r=0)
+_couronne = pipe(77.4, 72.6, 1.0) | move(0, 0, 7.1)
+_nez = pipe(77.9, 76.8, 0.35) | move(0, 0, 7.75)
+_porche = box(22, 5.2, 0.7, at=(0, 75.4, 6.1)) | add(box(1.1, 1.1, 6, at=(-9.8, 77, 3))) | add(box(1.1, 1.1, 6, at=(9.8, 77, 3)))
+_porches = _porche | radial(3, r=0)
+base = union([_marche_a, _marche_b, _piles, _couronne, _nez, _porches]) | mat("base", color=(0.72, 0.70, 0.66), roughness=0.85)
+# Galerie vitrée derrière les piles, et ses meneaux.
+galerie = pipe(74.6, 74.2, 4.2) | move(0, 0, 4.5) | mat("galerie", color=(0.16, 0.22, 0.27), roughness=0.15)
+meneaux = box(0.14, 0.24, 4.2, at=(0, 74.7, 4.5)) | radial(96, r=0) | mat("meneaux", color=(0.20, 0.21, 0.23), roughness=0.6)
+# Rampe de lumière sous la couronne et sous les porches (matière lumineuse du jeu).
+_rampe = pipe(76.4, 76.0, 0.18) | move(0, 0, 6.55)
+_porte = box(18, 0.3, 0.14, at=(0, 77.4, 5.7)) | radial(3, r=0)
+rampe = _rampe | add(_porte) | mat("rampe", color=(1.0, 0.90, 0.72), roughness=0.5, emissive=(1.0, 0.90, 0.72))

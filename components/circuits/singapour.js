@@ -8,6 +8,10 @@
 // coques de l'Esplanade. A (par défaut) : pare-soleil triangulaires en relief ; B : coques lisses, facettes visibles.
 const variant = () => (typeof window === 'undefined' ? 'A' : new URLSearchParams(window.location.search).get('singapour') === 'B' ? 'B' : 'A')
 
+// Modèle du Flyer (choix A de Dylan, 2026-12-14), source scripts/models/singapore-flyer.sculta. Régénérer :
+// npx -y sculta-3d eval --strict --scene --out public/models/singapour-flyer.glb scripts/models/singapore-flyer.sculta
+const FLYER_MODEL_URL = '/models/singapour-flyer.glb'
+
 const LAWN = '#5d7c3c' // gazon tondu (jugement de Claude)
 const WHITE_STUCCO = '#ebe6d8' // façades coloniales blanches (City Hall, Cour suprême) : jugement d'après le souvenir du lieu
 const COPPER = '#6a9283' // dôme de l'ancienne Cour suprême, cuivre patiné : jugement, photo [À FOURNIR]
@@ -18,15 +22,18 @@ const TOWER_GLASS = '#93a3ab' // Marina Bay Sands : jugement
 const STEEL = '#e4e7e8'
 
 export default function builders(kit) {
-  const { THREE, resources, batch, tone, footing, FOUNDATION, BAY } = kit
+  const { THREE, resources, batch, tone, footing, swappable, FOUNDATION, BAY } = kit
   const own = (geometry) => {
     resources.push(geometry)
     return geometry
   }
   const look = variant()
+  const flyer = swappable(FLYER_MODEL_URL)
 
   // Singapore Flyer (Wikipédia : 165 m de haut, roue de 150 m, 28 cabines, terminal de trois étages). Roue dans le plan
   // de la rue, deux pieds en A, terminal bas vitré. Orientation, teintes et terminal : jugement de Claude.
+  // Modèle Sculta posé à `high` (le plus haut du sol sous l'emprise) ; le socle, qui suit le terrain, reste en code. Tant
+  // que le modèle n'est pas là, ou s'il ne charge pas, la roue en code (`flyer.batch`) reste affichée.
   function wheel(landmark) {
     const { x, z, rotation, length, depth } = landmark
     const { low, high } = footing(landmark)
@@ -34,19 +41,23 @@ export default function builders(kit) {
     const steel = tone(STEEL)
     const radius = 75
     const hub = high + 165 - radius
-    batch.box('paint', origin, { w: length, h: high - low + FOUNDATION + 12, d: depth, y: (low - FOUNDATION + high + 12) / 2 }, tone('#d9dcdc'))
-    batch.box('water', origin, { w: length + 0.2, h: 3, d: depth + 0.2, y: high + 8 }, tone('#6f8796')) // bandeau vitré
+    const concrete = tone('#d9dcdc')
+    const wheelBatch = flyer.batch
+    flyer.site = { x, z, rotation, y: high, radius: 170 } // `radius` : du pied au haut de la roue (retrait avec la distance)
+    batch.box('paint', origin, { w: length, h: high - low + FOUNDATION, d: depth, y: (low - FOUNDATION + high) / 2 }, concrete)
+    wheelBatch.box('paint', origin, { w: length, h: 12, d: depth, y: high + 6 }, concrete)
+    wheelBatch.box('water', origin, { w: length + 0.2, h: 3, d: depth + 0.2, y: high + 8 }, tone('#6f8796')) // bandeau vitré
     const rim = own(new THREE.TorusGeometry(radius, 1.1, 8, 96))
-    for (const side of [-1.6, 1.6]) batch.add('paint', rim, origin, { y: hub, z: side }, steel)
+    for (const side of [-1.6, 1.6]) wheelBatch.add('paint', rim, origin, { y: hub, z: side }, steel)
     for (let spoke = 0; spoke < 28; spoke += 1) {
       const angle = (spoke / 28) * Math.PI * 2
-      batch.box('paint', origin, { w: radius, h: 0.35, d: 0.35, x: Math.cos(angle) * radius / 2, y: hub + Math.sin(angle) * radius / 2, tiltZ: angle }, steel)
-      batch.box('water', origin, { w: 4.2, h: 3.4, d: 4.2, x: Math.cos(angle) * (radius + 2.6), y: hub + Math.sin(angle) * (radius + 2.6) }, tone('#9fb3bf'))
+      wheelBatch.box('paint', origin, { w: radius, h: 0.35, d: 0.35, x: Math.cos(angle) * radius / 2, y: hub + Math.sin(angle) * radius / 2, tiltZ: angle }, steel)
+      wheelBatch.box('water', origin, { w: 4.2, h: 3.4, d: 4.2, x: Math.cos(angle) * (radius + 2.6), y: hub + Math.sin(angle) * (radius + 2.6) }, tone('#9fb3bf'))
     }
     for (const lean of [-1, 1]) {
       const footX = lean * 34
       const span = Math.hypot(footX, hub - high - 12)
-      batch.box('paint', origin, { w: 2.2, h: span, d: 2.2, x: footX / 2, z: 5, y: (high + 12 + hub) / 2, tiltZ: Math.atan2(footX, hub - high - 12) }, steel)
+      wheelBatch.box('paint', origin, { w: 2.2, h: span, d: 2.2, x: footX / 2, z: 5, y: (high + 12 + hub) / 2, tiltZ: Math.atan2(footX, hub - high - 12) }, steel)
     }
   }
 

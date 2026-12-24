@@ -1,0 +1,42 @@
+units("m")
+# Singapore Flyer (Wikipédia en, CC BY-SA 4.0, faits seulement : 165 m de haut, roue de 150 m de diamètre, 28 capsules,
+# terminal de trois étages). Origine au centre de l'emprise du terminal, au sol. x : le long de la rue ; y > 0 : côté piste ;
+# z : haut. Mêmes cotes que la roue en code (components/circuits/singapour.js, `wheel`) : emprise 90 × 40 m, moyeu à 90 m,
+# jantes à ±1,6 m, pieds en A écartés de 34 m. Pieds, terminal, teintes, forme des capsules : jugement de Claude,
+# photos [À FOURNIR]. Une pièce par matière.
+
+# Terminal bas : socle clair de 12 m, bandeau vitré.
+# Fosse d'embarquement ouverte dans le toit : les trois capsules du bas y passent au lieu de traverser le toit (2026-12-22).
+# Corniche, acrotère, bandeaux d'étage et édicules techniques : relief, jugement de Claude.
+_salle = box(90, 40, 12, at=(0, 0, 6)) | cut(box(41, 11, 4, at=(0, 0, 11)))
+_acrotere = box(90, 40, 0.9, at=(0, 0, 12.45)) | cut(box(89, 39, 3, at=(0, 0, 12.45)))
+_corniche = box(90.3, 40.3, 0.35, at=(0, 0, 11.7)) | cut(box(89, 39, 3, at=(0, 0, 11.7)))
+_etage = box(90.3, 40.3, 0.3, at=(0, 0, 4.6)) | cut(box(89, 39, 3, at=(0, 0, 4.6)))
+_edicules = box(7, 5, 1.8, at=(-34, 12, 12.8)) | array(5, (17, 0, 0))
+terminal = _salle | add(_acrotere) | add(_corniche) | add(_etage) | add(_edicules) | mat("terminal", color=(0.85, 0.86, 0.86), roughness=0.85)
+_haut = box(90.2, 40.2, 3, at=(0, 0, 8)) | cut(box(89, 39, 5, at=(0, 0, 8)))
+_bas = box(90.2, 40.2, 2.8, at=(0, 0, 2.4)) | cut(box(89, 39, 5, at=(0, 0, 2.4)))
+bandeau = _haut | add(_bas) | mat("vitre", color=(0.44, 0.53, 0.59), roughness=0.15)
+
+# Roue : deux jantes, 28 rayons, moyeu, deux pieds en A de chaque côté du moyeu, posés sur le terminal.
+_rim_a = torus(75, 1.1, segs=96, rings=8) | rot(90, 0, 0) | move(0, 1.6, 90)
+_rim_b = torus(75, 1.1, segs=96, rings=8) | rot(90, 0, 0) | move(0, -1.6, 90)
+_spokes = box(0.35, 0.35, 74, at=(0, 0, 37)) | radial(28, r=0, axis=y) | move(0, 0, 90)
+_hub = cyl(3.2, 8, segs=24, axis=y, at=(0, 0, 90))
+_leg_l = tube([(-34, -5, 12), (0, -5, 90)], r=1.1)
+_leg_r = tube([(34, -5, 12), (0, -5, 90)], r=1.1)
+_leg_l2 = tube([(-34, 5, 12), (0, 5, 90)], r=1.1)
+_leg_r2 = tube([(34, 5, 12), (0, 5, 90)], r=1.1)
+# Cerclages des capsules, attaches à la jante, traverses entre les deux jantes, meneaux du terminal.
+_cercle_a = cyl(2.12, 0.35, segs=12, axis=y, at=(0, -3.2, 78.4)) | radial(28, r=0, axis=y) | move(0, 0, 90)
+_cercle_b = cyl(2.12, 0.35, segs=12, axis=y, at=(0, 3.2, 78.4)) | radial(28, r=0, axis=y) | move(0, 0, 90)
+_traverses = box(0.5, 3.4, 0.5, at=(0, 0, 75)) | radial(56, r=0, axis=y) | move(0, 0, 90)
+_moyeu = cyl(4.2, 0.8, segs=24, axis=y, at=(0, -3.4, 90)) | add(cyl(4.2, 0.8, segs=24, axis=y, at=(0, 3.4, 90)))
+_meneaux_a = box(0.22, 0.3, 8.6, at=(-44, 20.05, 5.3)) | array(23, (4, 0, 0))
+_meneaux_b = box(0.22, 0.3, 8.6, at=(-44, -20.05, 5.3)) | array(23, (4, 0, 0))
+_meneaux_c = box(0.3, 0.22, 8.6, at=(-45.05, -18, 5.3)) | array(10, (0, 4, 0))
+_meneaux_d = box(0.3, 0.22, 8.6, at=(45.05, -18, 5.3)) | array(10, (0, 4, 0))
+acier = union([_meneaux_a, _meneaux_b, _meneaux_c, _meneaux_d]) | add(_cercle_a) | add(_cercle_b) | add(_traverses) | add(_moyeu) | add(_rim_a) | add(_rim_b) | add(_spokes) | add(_hub) | add(_leg_l) | add(_leg_r) | add(_leg_l2) | add(_leg_r2) | mat("acier", color=(0.89, 0.91, 0.91), metallic=0.3, roughness=0.45)
+
+# 28 capsules vitrées accrochées à l'extérieur de la jante (cylindres couchés le long de l'axe de la roue).
+capsules = cyl(2.0, 7, segs=12, axis=y, at=(0, 0, 78.4)) | radial(28, r=0, axis=y) | move(0, 0, 90) | mat("capsule", color=(0.62, 0.70, 0.75), roughness=0.15)

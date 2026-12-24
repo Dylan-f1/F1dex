@@ -16,6 +16,7 @@
 
 import bakou from '@/lib/circuits/bakou'
 import { seededRandom } from '@/lib/noise'
+import { layTexture, placeMany, poseMatrix } from '../drive-models'
 
 const SPEC = Object.fromEntries(bakou.landmarks.map((landmark) => [landmark.id, landmark]))
 
@@ -23,6 +24,11 @@ const SPEC = Object.fromEntries(bakou.landmarks.map((landmark) => [landmark.id, 
 // (1 et 3 sans réponse, 2026-12-15) ; la forme A (flèche) reste par défaut. Les couleurs de la pierre ne dépendent plus de ce
 // réglage : le choix 4 B de Dylan (pierre miel et crème) est appliqué en dur ci-dessous.
 const FLAME_CHOICE = typeof window === 'undefined' ? 'A' : (new URLSearchParams(window.location.search).get('bakou') ?? 'A').toUpperCase()
+
+// Essai de choix, à retirer après le choix de Dylan : `/garage?decor=bakou&sculta=1` montre les remparts crénelés faits avec
+// Sculta (scripts/models/bakou-remparts.sculta). Sans réglage : le dessin en code, inchangé.
+const RAMPART_MODEL_URL = '/models/bakou-remparts.glb'
+const SCULTA = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('sculta') === '1'
 
 // Calcaire des remparts, choix 4 B de Dylan : miel plus clair relevé au soleil (photo « Walls of the fortress… 3 » : ocre
 // sable ; photo « Baku Old City Wall Section » éclairée : miel). La texture module la clarté bloc par bloc.
@@ -149,8 +155,10 @@ function paverCanvas() {
 }
 
 export default function builders(kit) {
-  const { THREE, resources, batch, tone, footing, body, random, groundY, material, materials, shapes, FOUNDATION } = kit
+  const { THREE, resources, batch: common, tone, footing, body, random, groundY, swappable, material, materials, shapes, FOUNDATION } = kit
 
+  // Lot où l'on dessine : le lot commun, ou celui du modèle à l'essai (`?sculta=1`), qu'il remplace une fois chargé.
+  let batch = common
   const textured = (canvas, repeat = true) => {
     const texture = new THREE.CanvasTexture(canvas)
     if (repeat) {
@@ -328,6 +336,8 @@ export default function builders(kit) {
       }
     }
 
+    const trial = SCULTA && !low ? rampartModel(landmark, { middle, lower, kind, gate: Boolean(spec.gate) }) : null
+    if (trial) batch = trial.model.batch
     // Rempart : tronçons de 6 m posés chacun sur son sol.
     const ends = half - TOWER.radius - 0.3
     for (let x = -half; low && x < half; x += WALL.step) {
@@ -365,6 +375,8 @@ export default function builders(kit) {
     for (let k = 0; !low && k <= count; k += 1) towerAt.push(-ends + (2 * ends * k) / count)
     if (spec.gate) for (const x of [-6.2, 6.2]) if (!towerAt.some((other) => Math.abs(other - x) < 12)) towerAt.push(x)
     for (const x of towerAt) tower(origin, x, towerZ, groundAt(landmark, x, towerZ))
+    if (trial) trial.towers.push(...towerAt.map((x) => ({ x, z: towerZ })))
+    batch = common
 
     // Maisons basses derrière le rempart (1 à `floors` étages, toits plats à parapet), en pierre comme le reste.
     const rear = middle + WALL.thickness / 2 + 2
@@ -390,6 +402,50 @@ export default function builders(kit) {
     }
 
     if (keepOut) maidenTower(landmark, origin, keepOut.z)
+  }
+
+  // Essai `?sculta=1` : mur, tours et porte en modules, chacun posé à l'altitude de son sol (la pente est suivie comme en code).
+  // La longueur est partagée en tronçons égaux de 6 m environ. Pierre du jeu, projetée en mètres (enroulée sur les tours).
+  function rampartModel(landmark, { middle, lower, kind, gate: withGate }) {
+    const towers = []
+    const model = swappable(RAMPART_MODEL_URL, null, {
+      build(parts) {
+        const group = new THREE.Group()
+        const pick2 = seededRandom(`rempart-sculta:${landmark.id}`) // ne touche pas au tirage commun
+        const shade = () => new THREE.Color(LIMESTONE[Math.floor(pick2() * LIMESTONE.length)]).multiplyScalar(0.95 + pick2() * 0.08)
+        const at = (lx, lz, stretch = 1) => poseMatrix(THREE, { ...worldOf(landmark, lx, lz), y: groundAt(landmark, lx, lz), rotation: landmark.rotation }, stretch)
+        const place = (name, matrices, tints, round) => {
+          if (!matrices.length) return
+          const geometry = tints ? layTexture(THREE, parts[name].geometry, TILE, round) : parts[name].geometry
+          const mesh = placeMany(THREE, geometry, tints ? materials.bakouStone.material : materials.paint.material, matrices, { cast: Boolean(tints), tints })
+          resources.push(mesh)
+          group.add(mesh)
+        }
+        const count = Math.round(landmark.length / WALL.step)
+        const step = landmark.length / count
+        const walls = Array.from({ length: count }, (_, i) => ({ matrix: at(-landmark.length / 2 + (i + 0.5) * step, middle, step / WALL.step), tint: shade(), twin: pick2() < 0.5 }))
+        for (const [name, twin] of [['mur-a', false], ['mur-b', true]]) {
+          const own = walls.filter((wall) => wall.twin === twin)
+          place(name, own.map((wall) => wall.matrix), own.map((wall) => wall.tint))
+        }
+        const every = walls.map((wall) => wall.matrix)
+        const tints = walls.map((wall) => wall.tint)
+        place(kind === 'gable' ? 'merlon-pointu' : 'merlon-rond', every, tints)
+        place('fond', every)
+        if (lower) place('soutenement', every, walls.map(shade))
+        const keeps = towers.map(({ x, z }) => at(x, z))
+        const colours = towers.map(shade)
+        place('tour', keeps, colours, { radius: TOWER.radius })
+        place('couronne', keeps, colours)
+        if (withGate) {
+          place('porte', [at(0, middle)], [shade()])
+          place('vide', [at(0, middle)])
+        }
+        return group
+      },
+    })
+    model.site = { ...worldOf(landmark, 0, 0), y: groundAt(landmark, 0, 0), radius: landmark.length / 2 }
+    return { model, towers }
   }
 
   // Tour de la Vierge : cylindre de 16,5 m de diamètre et 29,5 m de haut (Wikidata Q842822, Wikipédia), pierre sombre à

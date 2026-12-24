@@ -6,8 +6,17 @@
 
 import circuit from '@/lib/circuits/las-vegas'
 import { createLedScreen } from '../drive-led-screen'
+import { placeMany, poseMatrix } from '../drive-models'
 import { lightWindows } from '../drive-night'
 import { ATLAS_SIZE, towerAtlasTexture } from '../drive-textures'
+
+// Essai de choix, à retirer après le choix de Dylan : `/garage?decor=las-vegas&sculta=1` ajoute à la Sphere un treillis et une
+// base faits avec Sculta, `&sculta=2` la base seule (boule lisse). Sans réglage : le dessin en code, inchangé. Source
+// scripts/models/las-vegas-sphere.sculta.
+const SPHERE_MODEL_URL = '/models/las-vegas-sphere.glb'
+const SCULTA = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('sculta')
+const LATTICE = SCULTA === '1'
+const SCREEN_RADIUS = 77.6 // m : la boule sous le treillis, dont l'extérieur est à 78,5 m
 
 const STOREY = 3.2 // m : hauteur d'un étage de la texture de mur-rideau (comme les immeubles de la ville)
 const PODIUM = 9 // m : socle bas des casinos (salles de jeu, galeries) au pied des tours, jugement de Claude
@@ -16,7 +25,7 @@ const WING = 24 // m : épaisseur d'une aile de tour d'hôtel (jugement de Claud
 const TINTS = { gold: '#c9a35a', bronze: '#8a6a45' }
 
 export default function builders(kit) {
-  const { THREE, road, resources, batch, tone, footing, random, animate, material, materials, BAY, FOUNDATION } = kit
+  const { THREE, road, resources, batch, tone, footing, random, animate, swappable, material, materials, BAY, FOUNDATION } = kit
   const specs = new Map(circuit.landmarks.map((spec) => [spec.id, spec]))
   // Mur-rideau vitré : la même image de 4 × 4 travées toutes différentes que les tours génériques de la ville
   // (components/drive-textures.js, 2026-12-15) ; chaque aile en montre une autre partie (`shift`) et ses fenêtres
@@ -82,10 +91,45 @@ export default function builders(kit) {
     animate(screen.update)
     const ball = new THREE.SphereGeometry(radius, 64, 40)
     resources.push(ball)
-    batch.add('lvScreen', ball, origin, { y: high + height - radius })
+    const trial = LATTICE || SCULTA === '2' ? sphereModel(screen.material, { ...centre, rotation, y: high }, high + height - radius, ball) : null
+    const into = trial?.batch ?? batch
+    into.add('lvScreen', ball, origin, { y: high + height - radius })
     const plinth = new THREE.CylinderGeometry(radius * 0.62, radius * 0.66, high - low + FOUNDATION + 4, 40)
     resources.push(plinth)
-    batch.add('paint', plinth, origin, { y: (low - FOUNDATION + high + 4) / 2 }, tone('#cfc9bd'))
+    into.add('paint', plinth, origin, { y: (low - FOUNDATION + high + 4) / 2 }, tone('#cfc9bd'))
+  }
+
+  // Essai `?sculta=` : la boule et son écran animé restent en code, le modèle apporte le treillis et la base.
+  function sphereModel(screen, site, middle, ball) {
+    const model = swappable(SPHERE_MODEL_URL, null, {
+      far: true, // silhouette : gardée jusqu'au bout de la brume, comme la boule en code
+      build(parts) {
+        const group = new THREE.Group()
+        const pose = [poseMatrix(THREE, site)]
+        const add = (names, surface, cast) => {
+          for (const name of names) {
+            const mesh = placeMany(THREE, parts[name].geometry, surface, pose, { cast })
+            resources.push(mesh)
+            group.add(mesh)
+          }
+        }
+        const sphere = LATTICE ? new THREE.SphereGeometry(SCREEN_RADIUS, 64, 40) : ball
+        if (LATTICE) resources.push(sphere)
+        const globe = new THREE.Mesh(sphere, screen)
+        globe.position.set(site.x, middle, site.z)
+        globe.rotation.y = site.rotation
+        group.add(globe)
+        add(['base', 'meneaux'], materials.paint.material, true)
+        add(['galerie'], materials.carglass.material, false)
+        const glow = new THREE.MeshBasicMaterial({ vertexColors: true })
+        resources.push(glow)
+        add(['rampe'], glow, false)
+        if (LATTICE) add(['treillis-a', 'treillis-b', 'cercles'], materials.paint.material, false)
+        return group
+      },
+    })
+    model.site = { ...site, radius: 157 / 2 }
+    return model
   }
 
   // Tour d'hôtel-casino : socle bas sur toute l'emprise, puis la tour à sa hauteur réelle (`height`, OSM ou Wikipédia).

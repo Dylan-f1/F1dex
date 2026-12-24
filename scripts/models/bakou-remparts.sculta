@@ -1,0 +1,61 @@
+units("m")
+# Remparts de la vieille ville de Bakou, essai du 2026-12-22 visible avec `?sculta=1` (components/circuits/bakou.js, `rampart`).
+# Modules posés un par un par le jeu, chacun à l'altitude de son sol : le rempart suit la pente comme la version en code.
+# Mêmes cotes que le code : mur de 6 m de long, 9 m de haut, 3 m d'épaisseur, fondation 1,5 m ; tour de 4,3 m de rayon au pied,
+# 3,9 m en haut, 12,6 m ; soutènement de 3,4 m. La pierre (texture) est posée au chargement par le jeu.
+# Repère d'un module de mur : milieu du tronçon, au sol, axe du mur en y = 0 ; y > 0 : côté piste. Tour et porte : leur propre
+# milieu en x = 0. Reliefs, pierres en saillie, bretèche : jugement de Claude d'après les photos citées dans lib/circuits/bakou.js.
+
+def rnd(i, k) = (sin(i * 12.9898 + k * 78.233) * 437.585) - (sin(i * 12.9898 + k * 78.233) * 437.585) // 1
+
+# Mur : corps, fruit au pied, bandeau, meurtrières creusées, pierres en saillie et pierres tombées. Deux variantes.
+_corps = box(6.02, 3, 10.5, at=(0, 0, 3.75))
+_fruit = extrude2d([(1.4, -1.5), (2.05, -1.5), (1.95, 0.3), (1.5, 2.6), (1.4, 2.6)], -3.01, 3.01) | rot(90, 0, 90)
+_bandeau = box(6.02, 3.36, 0.28, at=(0, 0, 8.86)) | add(box(6.02, 3.2, 0.16, at=(0, 0, 8.64)))
+_fente = box(0.3, 0.9, 1.3, at=(0, 1.4, 6.5)) | add(box(0.75, 0.3, 1.5, at=(0, 1.5, 6.5)))
+_fentes = _fente | move(-1.5, 0, 0) | add(_fente | move(1.5, 0, 0))
+_base_mur = _corps | add(_fruit) | add(_bandeau) | cut(_fentes)
+_trous_a = union([box(0.35 + 0.3 * rnd(i, 1), 0.3, 0.22 + 0.12 * rnd(i, 2), at=(-2.5 + 5 * rnd(i, 3), 1.5, 3 + i * 0.62)) for i in range(5)])
+_trous_b = union([box(0.35 + 0.3 * rnd(i, 4), 0.3, 0.22 + 0.12 * rnd(i, 5), at=(-2.5 + 5 * rnd(i, 6), 1.5, 2.9 + i * 0.66)) for i in range(5)])
+_saillies_a = union([box(0.45 + 0.6 * rnd(i, 7), 0.5, 0.26 + 0.16 * rnd(i, 8), at=(-2.4 + 4.8 * rnd(i, 9), 1.28 + 0.07 * rnd(i, 10), 2.75 + i * 0.205)) for i in range(28)])
+_saillies_b = union([box(0.45 + 0.6 * rnd(i, 11), 0.5, 0.26 + 0.16 * rnd(i, 12), at=(-2.4 + 4.8 * rnd(i, 13), 1.28 + 0.07 * rnd(i, 14), 2.75 + i * 0.205)) for i in range(28)])
+mur_a = _base_mur | cut(_trous_a) | add(_saillies_a) | cut(_fentes) | mat("mur-a", color=(1, 1, 1), roughness=0.97)
+mur_b = _base_mur | cut(_trous_b) | add(_saillies_b) | cut(_fentes) | mat("mur-b", color=(1, 1, 1), roughness=0.97)
+fond = box(0.4, 0.06, 1.3, at=(-1.5, 1.02, 6.5)) | array(2, (3, 0, 0)) | mat("fond", color=(0.06, 0.045, 0.03), roughness=1)
+
+# Créneaux : trois merlons par module, à pointe ou à dos rond, sur un parapet bas ; chaperon en saillie.
+_parapet = box(6.02, 0.9, 0.35, at=(0, 1.05, 9.17))
+_pointe = extrude2d([(-0.65, 9.3), (0.65, 9.3), (0.65, 10.2), (0, 10.95), (-0.65, 10.2)], -1.5, -0.6) | rot(90, 0, 0)
+_rond = extrude2d([(-0.65, 9.3), (0.65, 9.3), (0.65, 10.1), (0.56, 10.43), (0.33, 10.66), (0, 10.75), (-0.33, 10.66), (-0.56, 10.43), (-0.65, 10.1)], -1.5, -0.6) | rot(90, 0, 0)
+merlon_pointu = _pointe | move(-2, 0, 0) | array(3, (2, 0, 0)) | add(_parapet) | mat("merlon-pointu", color=(1, 1, 1), roughness=0.97)
+merlon_rond = _rond | move(-2, 0, 0) | array(3, (2, 0, 0)) | add(_parapet) | mat("merlon-rond", color=(1, 1, 1), roughness=0.97)
+
+# Tour ronde : fût en léger fruit, empattement, cordon, fenêtre en arc et fentes creusées, pierres en saillie.
+_fut = cone(4.3, 3.9, 14.1, segs=24) | align_z0(-1.5)
+_pied = cone(4.75, 4.32, 2.4, segs=24) | align_z0(-1.5)
+_cordon = cyl(4.18, 0.25, segs=24, at=(0, 0, 9.4))
+_baie = box(1.0, 1.6, 1.6, at=(0, 4.0, 7.4)) | add(cyl(0.5, 1.6, segs=12, axis=y, at=(0, 4.0, 8.2)))
+_archeres = box(0.3, 1.4, 1.1, at=(0, 4.0, 4.2)) | rot(0, 0, 32) | add(box(0.3, 1.4, 1.1, at=(0, 4.0, 4.2)) | rot(0, 0, -32)) | add(box(0.3, 1.4, 1.1, at=(0, 4.0, 5.4)) | rot(0, 0, 68)) | add(box(0.3, 1.4, 1.1, at=(0, 4.0, 5.4)) | rot(0, 0, -68))
+_saillies_t = union([box(0.5 + 0.5 * rnd(i, 15), 0.4, 0.28 + 0.14 * rnd(i, 16), at=(0, 4.08 - i * 0.0075, 1.2 + i * 0.26)) | rot(0, 0, -100 + 200 * rnd(i, 17)) for i in range(30)])
+tour = _fut | add(_pied) | add(_cordon) | add(_saillies_t) | cut(_baie) | cut(_archeres) | mat("tour", color=(1, 1, 1), roughness=0.97)
+# Couronne : corbeaux à deux ressauts, anneau, merlons ronds.
+_corbeau = box(0.5, 0.75, 0.45, at=(0, 4.12, 11.75)) | add(box(0.5, 0.45, 0.45, at=(0, 3.98, 11.35)))
+_corbeaux = _corbeau | radial(20, r=0)
+_anneau = cyl(4.5, 0.65, segs=24, at=(0, 0, 12.28))
+_merlon_t = extrude2d([(-0.6, 12.55), (0.6, 12.55), (0.6, 13.4), (0.42, 13.82), (0, 14.0), (-0.42, 13.82), (-0.6, 13.4)], -4.5, -3.75) | rot(90, 0, 0)
+_merlons_t = _merlon_t | radial(12, r=0)
+couronne = _anneau | add(_corbeaux) | add(_merlons_t) | mat("couronne", color=(1, 1, 1), roughness=0.97)
+
+# Porte : piédroits et claveaux d'un arc brisé en saillie, bretèche sur corbeaux au-dessus. Le vide est une pièce sombre.
+_cadre = extrude2d([(-2.9, 0), (2.9, 0), (2.9, 5.0), (2.3, 6.5), (1.2, 7.6), (0, 8.2), (-1.2, 7.6), (-2.3, 6.5), (-2.9, 5.0)], -2.2, -1.45) | rot(90, 0, 0)
+_vide = extrude2d([(-2.1, -0.5), (2.1, -0.5), (2.1, 4.9), (1.6, 6.1), (0.8, 6.9), (0, 7.3), (-0.8, 6.9), (-1.6, 6.1), (-2.1, 4.9)], -3, -1) | rot(90, 0, 0)
+_breteche = box(3.6, 0.9, 1.5, at=(0, 1.9, 9.1)) | add(box(0.4, 0.7, 0.5, at=(-1.5, 1.8, 8.15)) | array(4, (1, 0, 0)))
+porte = _cadre | cut(_vide) | add(_breteche) | mat("porte", color=(1, 1, 1), roughness=0.97)
+_noir = extrude2d([(-2.12, 0), (2.12, 0), (2.12, 4.9), (1.62, 6.12), (0.82, 6.92), (0, 7.32), (-0.82, 6.92), (-1.62, 6.12), (-2.12, 4.9)], -1.62, -1.45) | rot(90, 0, 0)
+_clous = box(4.1, 0.06, 0.14, at=(0, 1.65, 1.1)) | array(4, (0, 0, 1.15))
+vide = _noir | add(_clous) | mat("vide", color=(0.075, 0.05, 0.03), roughness=1)
+
+# Soutènement bas du passage étroit, devant le grand mur : parement, chaperon, pierres en saillie, barbacanes.
+_sout = box(6.02, 1.4, 4.4, at=(0, 2.25, 1.2)) | add(box(6.02, 1.7, 0.28, at=(0, 2.25, 3.52)))
+_sout_s = union([box(0.5 + 0.7 * rnd(i, 18), 0.5, 0.26 + 0.18 * rnd(i, 19), at=(-2.35 + 4.7 * rnd(i, 20), 2.72 + 0.07 * rnd(i, 21), 0.3 + i * 0.13)) for i in range(22)])
+soutenement = _sout | add(_sout_s) | cut(box(0.16, 0.5, 0.22, at=(-1.6, 2.95, 0.9)) | array(2, (3.2, 0, 0))) | mat("soutenement", color=(1, 1, 1), roughness=0.97)
