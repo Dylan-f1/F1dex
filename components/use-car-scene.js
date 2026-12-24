@@ -391,6 +391,15 @@ ${LIVERY_FRAGMENT_GLSL}`)
   drive.setRace(race)
   drive.setRoad(road)
 
+  // Prototype du dessin en Rust, sur demande (`?rendu=rust`, docs/SPEC-RENDU.md) : sans ce réglage, rien n'est chargé.
+  let pont = null
+  if (new URLSearchParams(window.location.search).has('rendu')) {
+    import('./rendu-pont').then(({ creerPont, renduDemande }) => {
+      const mode = renduDemande(window.location.search)
+      if (mode && !disposed) pont = creerPont({ THREE, mode, container, renderer, scene, rig, camera, drive, livree: liveryUniforms })
+    })
+  }
+
   // Taille : suit le conteneur.
   function resize() {
     const { clientWidth, clientHeight } = container
@@ -399,6 +408,7 @@ ${LIVERY_FRAGMENT_GLSL}`)
     camera.aspect = clientWidth / clientHeight
     camera.fov = drive.active ? (camera.aspect < 1 ? DRIVE_FOV.narrow : DRIVE_FOV.wide) : showroomFov(camera.aspect)
     camera.updateProjectionMatrix()
+    pont?.taille()
   }
   const resizeObserver = new ResizeObserver(resize)
   resizeObserver.observe(container)
@@ -419,6 +429,7 @@ ${LIVERY_FRAGMENT_GLSL}`)
   let isTabShown = !document.hidden
   function render(now) {
     frame = 0
+    pont?.avant(now)
     if (drive.active) {
       drive.update(now)
     } else {
@@ -429,7 +440,8 @@ ${LIVERY_FRAGMENT_GLSL}`)
       }
       controls.update()
     }
-    renderer.render(scene, camera)
+    if (pont) pont.image(now, () => renderer.render(scene, camera))
+    else renderer.render(scene, camera)
     schedule()
   }
   function schedule() {
@@ -474,6 +486,7 @@ ${LIVERY_FRAGMENT_GLSL}`)
     setTouch: drive.setTouch,
     dispose() {
       disposed = true
+      pont?.fermer()
       drive.dispose()
       decals?.dispose()
       cancelAnimationFrame(frame)

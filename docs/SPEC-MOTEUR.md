@@ -538,6 +538,13 @@ passages, le second dans l'ordre inverse (Rust d'abord). Résultats bruts : `des
 5. À noter : modèle du téléphone, les trois chiffres, et si la conduite est différente à l'œil entre
    `/garage` et `/garage?moteur=rust`.
 
+## 8. Tranche 7 : prototype du dessin en Rust (2026-12-19)
+
+Essai derrière `/garage?rendu=rust` : le dessin de la conduite par wgpu en WASM, three.js gardant tout le reste. Plan,
+critères écrits avant le code et résultats chiffrés : `docs/SPEC-RENDU.md`. Code : `engine/rendu-web/` (crate à part du
+noyau), `components/rendu-pont.js`. Sans le réglage, rien n'est chargé. La décision de continuer ou non revient à Dylan
+(rapport : `design/2026-12-16/nuit/rendu/RAPPORT.md`).
+
 ## Sources
 
 - Bevy, *Setup* (version 0.19, profil `wasm-release`, `wasm-opt`) : https://bevy.org/learn/quick-start/getting-started/setup/

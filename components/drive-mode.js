@@ -165,6 +165,8 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
       group,
       resources,
       sun: sunVector(ambiance.sun, heading),
+      // Groupes du décor par rôle : lus seulement par le dessin en Rust (components/rendu-pont.js, `?rendu=rust`).
+      parties: { ciel: sky.group, piste: surfaces.group, fleches: guide.mesh, batiments: buildings.group, ville: city.group, reperes: landmarks.group, port: harbour.group, tunnel: tunnel.group, abords: outskirts.group, stands: pits.group, arbres: trees.group },
       pits,
       guide,
       setColours(next) {
@@ -688,6 +690,16 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
     },
     setTouch(next) {
       Object.assign(touch, next)
+    },
+    // Pour le dessin en Rust et ses bancs d'essai seulement (`?rendu=…`, components/rendu-pont.js) : le décor affiché, et
+    // la voiture posée sur l'axe à l'abscisse `s`, caméra calée derrière.
+    decor() {
+      return visuals && { road, ambiance, sun: visuals.sun, group: visuals.group, parties: visuals.parties }
+    },
+    poser(s, speed = 0) {
+      const at = ((s % road.length) + road.length) % road.length
+      state = { ...createDriveState(road, { lights: false }), ...pointAt(road, at), s: at, travelled: at, speed, u: speed }
+      cameraHeading = state.heading
     },
     setSound(on) {
       audio.setMuted(!on)
