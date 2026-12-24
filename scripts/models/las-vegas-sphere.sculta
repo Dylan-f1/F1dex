@@ -1,19 +1,8 @@
 units("m")
-# Sphere de Las Vegas (Wikipédia en : 157 m de large, 112 m de haut), essai du 2026-12-22 visible avec `?sculta=1` (treillis) ou
-# `?sculta=2` (boule lisse) : components/circuits/las-vegas.js. Mêmes cotes que le code : rayon 78,5 m, centre à 33,5 m du sol.
-# La boule et son écran animé restent en code (la boule passe à 77,6 m de rayon sous le treillis). Ici : ce que le code n'a pas,
-# l'exosphère en treillis et la base (socle, galerie vitrée, porches). Origine : centre de la boule, au sol. y > 0 : côté piste.
-# Tout tient dans l'emprise de 157 m. Forme de la base, pas du treillis : jugement de Claude, plans [À FOURNIR]. Aucune marque.
-
-# Exosphère : cercles horizontaux et deux nappes de tubes en spirale croisées (triangles), rayon extérieur 78,5 m.
-def px(r, a, t) = r * cos(a) * cos(t)
-def py(r, a, t) = r * cos(a) * sin(t)
-_r = 78.15
-_spire = sweep([(0.28, 0), (0, 0.28), (-0.28, 0), (0, -0.28)], [(px(_r, (-16 + i * 6) * pi / 180, i * 7.5 * pi / 180), py(_r, (-16 + i * 6) * pi / 180, i * 7.5 * pi / 180), 33.5 + _r * sin((-16 + i * 6) * pi / 180)) for i in range(17)])
-_spire_b = sweep([(0.28, 0), (0, 0.28), (-0.28, 0), (0, -0.28)], [(px(_r, (-16 + i * 6) * pi / 180, -i * 7.5 * pi / 180), py(_r, (-16 + i * 6) * pi / 180, -i * 7.5 * pi / 180), 33.5 + _r * sin((-16 + i * 6) * pi / 180)) for i in range(17)])
-treillis_a = _spire | radial(24, r=0) | mat("treillis-a", color=(0.10, 0.11, 0.13), roughness=0.6)
-treillis_b = _spire_b | radial(24, r=0) | mat("treillis-b", color=(0.10, 0.11, 0.13), roughness=0.6)
-cercles = union([torus(_r * cos((-16 + i * 12) * pi / 180), 0.26, segs=60, rings=4) | move(0, 0, 33.5 + _r * sin((-16 + i * 12) * pi / 180)) for i in range(9)]) | mat("cercles", color=(0.10, 0.11, 0.13), roughness=0.6)
+# Base de la Sphere de Las Vegas (Wikipédia en : 157 m de large, 112 m de haut), choix 3 B de Dylan du 2026-12-24 : boule lisse
+# avec base (components/circuits/las-vegas.js). La boule et son écran animé restent en code ; ici, ce que le code n'a pas : socle,
+# galerie vitrée, porches. Origine : centre de la boule, au sol. y > 0 : côté piste. Tout tient dans l'emprise de 157 m.
+# Forme de la base : jugement de Claude, plans [À FOURNIR]. Aucune marque.
 
 # Base : deux marches, 48 piles, couronne haute, trois porches (un vers la piste).
 _marche_a = pipe(78.0, 69, 4.2) | move(0, 0, -0.9)

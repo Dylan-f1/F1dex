@@ -102,16 +102,32 @@ test('Sphere : aux cotes du code, dans l’emprise ; la boule et son écran rest
   assert.ok(max[1] < ball.height)
 })
 
+test('Sphere lisse avec base : le modèle n’a que les pièces de la base, et le jeu les pose toutes', () => {
+  const names = Object.keys(readModel('las-vegas-sphere').parts).sort()
+  assert.deepEqual(names, ['base', 'galerie', 'meneaux', 'rampe']) // pas de treillis (choix 3 B de Dylan, 2026-12-24)
+  const placed = [...source('components/circuits/las-vegas.js').matchAll(/add\(\[([^\]]+)\]/g)].flatMap(([, list]) => [...list.matchAll(/'([^']+)'/g)].map(([, name]) => name))
+  assert.deepEqual(placed.sort(), names)
+})
+
 test('remparts : modules de 6 m, 9 m de haut, 3 m d’épaisseur ; tour de 12,6 m', () => {
   const { parts } = readModel('bakou-remparts')
   for (const name of ['mur-a', 'mur-b']) {
     assert.ok(Math.abs(parts[name].max[0] - 3.01) < 0.001 && Math.abs(parts[name].max[1] - 9) < 0.001 && parts[name].min[1] === -1.5)
   }
   assert.ok(Math.abs(parts.tour.max[1] - 12.6) < 0.001)
+  const bakou = source('components/circuits/bakou.js')
+  for (const name of Object.keys(parts)) assert.ok(bakou.includes(`'${name}'`), `${name} n'est pas posée par le jeu`)
 })
 
-test('Sphere et remparts : le modèle n’est demandé qu’avec ?sculta=, aucun circuit n’est passé en live', () => {
-  assert.match(source('components/circuits/las-vegas.js'), /const trial = LATTICE \|\| SCULTA === '2' \? sphereModel\(/)
-  assert.match(source('components/circuits/bakou.js'), /const trial = SCULTA && !low \? rampartModel\(/)
+test('Sphere et remparts : modèle par défaut, dessin en code dans le lot de repli, plus de ?sculta=, aucun circuit passé en live', () => {
+  const [vegas, bakou] = ['las-vegas', 'bakou'].map((slug) => source(`components/circuits/${slug}.js`))
+  // Boule et socle en code vont dans le lot du modèle : retirés quand il arrive, gardés s'il ne charge pas.
+  assert.match(vegas, /const into = sphereModel\(.+\)\.batch\r?\n/)
+  assert.match(vegas, /into\.add\('lvScreen', ball/)
+  assert.match(vegas, /into\.add\('paint', plinth/)
+  // Côté avenue (`low`) : pas de rempart crénelé, donc pas de modules.
+  assert.match(bakou, /const modules = low \? null : rampartModel\(/)
+  assert.match(bakou, /if \(modules\) batch = modules\.model\.batch\r?\n/)
+  for (const code of [vegas, bakou]) assert.doesNotMatch(code, /get\('sculta'\)|\?sculta=|SCULTA|LATTICE/)
   for (const slug of ['singapour', 'las-vegas', 'bakou']) assert.equal(circuitBySlug(slug).live, false)
 })
