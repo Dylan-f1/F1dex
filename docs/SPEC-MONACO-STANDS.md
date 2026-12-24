@@ -4,7 +4,7 @@ Demande de Dylan, 2026-12-09 : « la piscine comme la vraie », stands et paddoc
 
 ## Objectif
 
-À Monaco (clé de circuit `22` seulement) : couloir entre la ligne droite et la route de la Piscine à la largeur réelle, stands et garages dans l'ordre réel, piscine de 50 × 25 m, paddock au quai Antoine-Ier, repères uniques modélisés dans Blender. Les 23 autres circuits ne changent pas.
+À Monaco (clé de circuit `22` seulement) : couloir entre la ligne droite et la route de la Piscine à la largeur réelle, stands et garages dans l'ordre réel, piscine de 50 × 25 m, paddock au quai Antoine-Ier, repères uniques modélisés dans Sculta (Blender abandonné le 2026-12-22). Les 23 autres circuits ne changent pas.
 
 ## Faits tenus pour vrais (FIA 2024, Wikipédia en, gpdestinations)
 
@@ -19,14 +19,14 @@ Demande de Dylan, 2026-12-09 : « la piscine comme la vraie », stands et paddoc
 2. **Déformer le tracé une seule fois, pour Monaco**, dans le pipeline (`buildTrack` ou `buildCircuitTrack`), pas dans `tests/fixtures/circuits.json` (l'appli lit MultiViewer en direct). Vérifier tout ce qui dépend de `s` : `TUNNEL`, `s` des repères, port, index de `RELIEF['22']`, `STREET_GAP`. Longueur du tour la moins modifiée possible. Refaire la comparaison avant/après des repères (2026-12-06) : rien hors zone ne bouge. Meilleurs tours de Monaco remis à zéro par la clé existante.
 3. **Voie des stands de Monaco** : polyligne propre à Monaco (le modèle générique est un décalage de l'axe et ne peut pas replier l'entrée après le virage 18 ni la sortie au virage 1). Garages à deux étages en 13 blocs. **Change le trajet de l'arrêt aux stands que Dylan a validé** (« tout est bon ») : à lui dire.
 4. **Piscine** (2026-12-12 : bassin 38 × 25 m, emprise 46 × 36 m, posée à s 2580 entre les chicanes, SANS déformer le tracé ; faite, voir DECISIONS). La question « 50 × 25 en déformant le tracé » est close par ce choix de Dylan.
-5. **Modèles des repères uniques** (2026-12-12, choix de Dylan : Sculta pour les surfaces planes, Blender seulement pour textures ou organique ; la Piscine est faite) :, une fois la géométrie figée : budget par repère dans DECISIONS, page de choix avant intégration (règle de Dylan du 2026-12-09).
+5. **Modèles des repères uniques** (2026-12-22, choix de Dylan : **Sculta seul**, Blender désinstallé ; ce que Sculta ne sait pas faire, textures ou formes organiques, reste en code ; la Piscine est faite), une fois la géométrie figée : budget par repère dans DECISIONS, page de choix avant intégration (règle de Dylan du 2026-12-09).
 6. **Paddock** au quai Antoine-Ier : tranche à part.
 
 ## Risques
 
 - Déformer le tracé touche la longueur du tour, le relief, les tests Monaco et les meilleurs tours.
 - Déplacer la Piscine pousse dans le port ; déplacer la droite touche la ligne de départ et les tribunes : à décider à l'étape 1.
-- Blender : poids des fichiers sur téléphone, rien mesuré sur un vrai téléphone à ce jour.
+- Modèles Sculta (`.glb`) : poids des fichiers sur téléphone, rien mesuré sur un vrai téléphone à ce jour.
 
 ## Étape 3, conception (2026-12-13, après le choix « A » de Dylan)
 
@@ -37,5 +37,7 @@ Demande de Dylan, 2026-12-09 : « la piscine comme la vraie », stands et paddoc
 **Point de conception à valider avec Dylan (écart avec ce qu'il a choisi)** : « A » a été présenté comme une voie sur sa propre polyligne, avec changement de repère de la voiture. La mesure montre que sur la ligne droite la voie est parallèle à la piste, donc **représentable par un écart à l'axe** (le modèle actuel), sans changer de repère. Seuls les deux bouts posent un problème : T19 (s 2931) et T1 (s 194) sont des virages serrés côté intérieur, où un écart de 20 m et plus n'a pas de sens. Plan : **garder le repère de la piste** et donner à Monaco des paramètres propres (garages **entre** la piste et la voie, entrée juste après T19, sortie avant T1 avec rampes plus longues), plutôt que la polyligne séparée. C'est plus sûr (les 23 autres circuits et `car-drive` ne changent pas) et visuellement proche de A. Si l'entrée juste après T18 est exigée, il faudra la polyligne.
 
 **Appels à reprendre** (liste par grep) : `lib/pit-lane.js` (forme de la voie : `PIT_LANE`, `laneOuter`, `onPitSurface`, `pitContact`, `nearPitLane`), `lib/pit-stop.js` (zone limitée), `lib/pit-garage.js` (emplacement du box, façade, garages en face), `lib/circuit-scenery.js` (bâtiment des stands, portique), `lib/car-drive.js` (surface, contacts, arrêt), `lib/circuit-features.js` (voie libre de vibreur, gravier, mur), `lib/terrain.js` (`pavedEdge`), `lib/city-layout.js` et `lib/monaco-landmarks.js` (place réservée), `components/drive-pit.js` (revêtement, lignes, muret, panneaux, box), `components/drive-mode.js` ; tests `pit-lane`, `pit-crew`, `pit-pilot` (pilote automatique), `circuit-scenery`, `monaco-decor`, `city-*`. Chaque appel : branche Monaco ou générique. Test à ajouter : la voie des autres circuits est identique avant et après (entrée, sortie, box, côté).
+
+**Validé par Dylan le 2026-12-21 : variante sûre** (repère de la piste gardé, entrée après T19, voir DECISIONS). La polyligne n'est plus prévue.
 
 **Pas commencé.** Sauvegarde hors dépôt faite avant : `../Projet-Front-sauvegarde-2026-12-13/`.
