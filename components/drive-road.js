@@ -8,6 +8,8 @@ import { offsetPoint, pointAt } from '@/lib/drive-track'
 import { gradeAt, heightAt } from '@/lib/relief'
 import { FENCE_SETBACK, TYRE_STACK, barrierLayout, racingLine } from '@/lib/scenery-layout'
 import { getTerrain, pavedEdge, skirtFoot } from '@/lib/terrain'
+import { v2 } from '@/lib/monaco-v2'
+import { getTunnel } from '@/lib/tunnel'
 import { byCell, createBatch } from './drive-batch'
 import { buildTerrainMesh } from './drive-terrain'
 import { asphaltTexture, checkerTexture, concreteTexture, fenceTexture, grassTexture, gravelTexture, masonryTexture, tyreStackTexture } from './drive-textures'
@@ -19,6 +21,16 @@ const ASPHALT_COLUMNS = 15
 const BELT_HEIGHT = 0.82 // m
 const STREET_BELT_HEIGHT = 1.15 // m : la glissière d'une rue est plus haute
 const FENCE_HEIGHT = 3.2 // m
+// Monaco v2 (lib/monaco-v2.js), grillage anti-débris au-dessus des glissières (docs/references/monaco.md, écart 1) :
+// photos Commons (CC0) et onboard 2025, grillage à mailles losange sur poteaux inclinés vers la piste. Hauteur estimée
+// à 3–4 m au-dessus de la chaussée (comparée aux portes et aux étages, non mesurée). a : 3,8 m, poteaux penchés de
+// 0,7 m vers la piste ; b : 2,8 m, droit. Jugement de Claude, à trancher par Dylan.
+const STREET_FENCE = { a: { top: 3.8, lean: 0.7 }, b: { top: 2.8, lean: 0 } }
+// Monaco v2, glissière d'acier (écart 2 ; choix de Dylan du 2026-12-01 : rouge et blanc, gardé par défaut, ici en essai
+// seulement) : a, acier galvanisé nu (photos Commons) ; b, acier gainé de bâches unies sans texte, une couleur par
+// tronçon de 120 m (onboard : bleu, noir, vert, blanc, violet, rouge). Teintes et longueurs : jugement de Claude.
+const STEEL_BELT = ['#9aa1a6', '#8b9297']
+const WRAPS = ['#1d5a7a', '#1b1d22', '#1f6b45', '#e9e9e4', '#c39a2e', '#b22a22', '#5a6470'] // teintes provisoires (jugement), à trancher
 const BARRIER_REACH = 650 // m : au-delà, piles de pneus et poteaux ne sont plus dessinés
 
 // Bande qui suit la piste. `vertex(i, c)` : { x, y, z, u, v, colour } à l'échantillon `i` (jusqu'à `count`, qui
@@ -185,7 +197,13 @@ export function buildRoad(THREE, road, resources, around = null) {
   const wallMaterial = surface({ map: street ? texture(masonryTexture) : concrete }, 0)
   const fenceMaterial = surface({ map: texture(fenceTexture), alphaTest: 0.3, roughness: 0.5, metalness: 0.2 }, 0)
   const red = colour('#d8271c')
-  const belt = street ? [colour('#ebe8e1'), colour('#c8241b')] : [colour('#e8eaec'), colour('#1f4f9c'), colour('#e8eaec'), colour('#c8241b')]
+  const steelBelt = v2(road, 'glissiere')
+  const belt = steelBelt ? STEEL_BELT.map(colour) : street ? [colour('#ebe8e1'), colour('#c8241b')] : [colour('#e8eaec'), colour('#1f4f9c'), colour('#e8eaec'), colour('#c8241b')]
+  const wraps = WRAPS.map(colour)
+  const beltColour = (segment) => (steelBelt === 'b' ? wraps[Math.floor(road.cumulative[wrap(segment)] / 120) % wraps.length] : belt[Math.floor(segment / (street ? 2 : 4)) % belt.length])
+  const streetFence = street && STREET_FENCE[v2(road, 'grillage')]
+  const tunnel = getTunnel(road)
+  const underground = (i) => Boolean(tunnel) && road.cumulative[i] > tunnel.from - 2 && road.cumulative[i] < tunnel.to + 2
   const beltHeight = street ? STREET_BELT_HEIGHT : BELT_HEIGHT
   const retaining = colour(street ? '#d9c8a2' : '#a9aaa6')
   const steel = colour('#8c949d')
@@ -278,7 +296,7 @@ export function buildRoad(THREE, road, resources, around = null) {
       from: barrierFoot,
       to: (i) => barrierFoot(i) + sink + beltHeight,
       surfaceMaterial: beltMaterial,
-      colourOf: (segment) => belt[Math.floor(segment / (street ? 2 : 4)) % belt.length],
+      colourOf: beltColour,
       tile: 2,
       flat: true,
     })
@@ -291,6 +309,34 @@ export function buildRoad(THREE, road, resources, around = null) {
       colourOf: () => white,
       tile: 1.1,
     })
+    if (streetFence) {
+      // Grillage de rue : du haut de la glissière à STREET_FENCE.top, penché vers la piste ; pas dans le tunnel.
+      const { top, lean } = streetFence
+      const fenced = (i) => walled(i) && !underground(wrap(i))
+      band(THREE, group, resources, {
+        count,
+        columns: 2,
+        material: fenceMaterial,
+        include: both(fenced),
+        vertex(index, column) {
+          const i = wrap(index)
+          const spot = offsetPoint(road, i, sign * (wallAt(i) + 0.08 - (column ? lean : 0)))
+          const foot = barrierFoot(i) + sink + beltHeight
+          const height = column ? Math.max(foot + 0.4, top) : foot - 0.05
+          return { x: spot.x, y: level(i) + height, z: spot.z, u: road.cumulative[index] / 1.1, v: height / 1.1, colour: white }
+        },
+      })
+      for (let i = 0; i < count; i += 2) {
+        if (!fenced(i)) continue
+        const spot = offsetPoint(road, i, sign * (wallAt(i) + 0.12))
+        const foot = barrierFoot(i) + sink
+        const rise = Math.max(0.5, top - foot)
+        const tilt = Math.atan2(lean, rise)
+        const length = Math.hypot(rise, lean)
+        const origin = { x: spot.x, y: level(i) + foot, z: spot.z, rotation: pointAt(road, road.cumulative[i]).heading }
+        poles.box('pole', origin, { w: 0.09, h: length, d: 0.09, y: rise / 2, z: (-sign * lean) / 2, tiltX: -sign * tilt }, steel)
+      }
+    }
     for (let i = 0; i < count; i += 2) {
       if (!fence[side][i]) continue
       const spot = offsetPoint(road, i, sign * (wallAt(i) + FENCE_SETBACK + 0.06))

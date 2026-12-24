@@ -136,7 +136,9 @@ function ridgeGeometry(THREE, ridge, ambiance, sun) {
       const crest = Math.pow(fbm(noise, cx * 4.5 + 9, cz * 4.5 + 9, 5), 1.7)
       const rough = fbm(noise, cx * 17 + row.out * 0.02, cz * 17, 3) - 0.5
       const radius = ridge.radius + row.out + rough * ridge.depth * 0.35
-      const y = row.rise <= 0 ? row.rise * ridge.height : ridge.height * Math.max(0.05, crest * 1.5 + rough * 0.18) * row.rise
+      // `shape(angle)` (Monaco v2, lib/monaco-v2-relief.js) : hauteur selon la direction, au lieu d'un anneau régulier.
+      const relief = ridge.shape ? Math.max(0.02, ridge.shape(angle) * (0.78 + crest * 0.5 + rough * 0.12)) : Math.max(0.05, crest * 1.5 + rough * 0.18)
+      const y = row.rise <= 0 ? row.rise * ridge.height : ridge.height * relief * row.rise
       positions.push(cx * radius, y, cz * radius)
     }
   }
@@ -170,7 +172,8 @@ function ridgeGeometry(THREE, ridge, ambiance, sun) {
 
 // Ciel et montagnes : `follow(camera, level)` les recentre à chaque image (`level` : altitude du pied des
 // montagnes). `heading` : cap de départ de la piste, qui oriente le soleil.
-export function buildSky(THREE, ambiance, heading, resources) {
+// `ridges` : chaînes à dessiner à la place de RIDGES (Monaco v2 seulement, sinon celles d'avant).
+export function buildSky(THREE, ambiance, heading, resources, ridges = null) {
   const sun = sunVector(ambiance.sun, heading)
   const group = new THREE.Group()
   const add = (geometry, material, order) => {
@@ -186,12 +189,12 @@ export function buildSky(THREE, ambiance, heading, resources) {
   const backdrop = { fog: false, depthWrite: false, side: THREE.DoubleSide }
   const dome = add(new THREE.SphereGeometry(SKY.radius, 48, 32), new THREE.MeshBasicMaterial({ ...backdrop, map: texture }), -3)
   dome.rotation.y = heading
-  const ridges = RIDGES.map((ridge, index) => add(ridgeGeometry(THREE, ridge, ambiance, sun), new THREE.MeshBasicMaterial({ ...backdrop, vertexColors: true }), -2 + index))
+  const meshes = (ridges ?? RIDGES).map((ridge, index) => add(ridgeGeometry(THREE, ridge, ambiance, sun), new THREE.MeshBasicMaterial({ ...backdrop, vertexColors: true }), -2 + index))
   return {
     group,
     follow(camera, level) {
       dome.position.copy(camera.position)
-      for (const ridge of ridges) ridge.position.set(camera.position.x, level, camera.position.z)
+      for (const ridge of meshes) ridge.position.set(camera.position.x, level, camera.position.z)
     },
   }
 }

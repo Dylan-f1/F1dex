@@ -5,6 +5,7 @@
 import { cityPalette } from '@/lib/circuit-setting'
 import { CITY } from '@/lib/city-layout'
 import { SURROUNDINGS, farBlocks, getSurroundings } from '@/lib/monaco-surroundings'
+import { getRocher, terraceLift } from '@/lib/monaco-v2-relief'
 import { seededRandom } from '@/lib/noise'
 import { getTerrain } from '@/lib/terrain'
 import { facadeTexture, waterTexture } from './drive-textures'
@@ -62,8 +63,30 @@ export function buildSurroundings(THREE, road, resources) {
   const facade = keep(facadeTexture(THREE))
   const material = keep(new THREE.MeshStandardMaterial({ map: facade, roughness: 0.92 }))
   const palette = cityPalette(road)
-  const families = new Map()
+  // Monaco v2 (?monaco=gradins, ?monaco=rocher ; lib/monaco-v2-relief.js) : chaque pâté monte sur un socle de pierre
+  // (ville en gradins), ou sur le Rocher (vieille ville : 3 à 5 étages). Sans l'essai, `lift` vaut 0 partout.
+  const terrace = terraceLift(road)
+  const rocher = getRocher(road)
+  const corners = (block) => [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0]].map(([a, b]) => [block.x + (a * block.length * Math.cos(block.rotation) + b * block.depth * Math.sin(block.rotation)) / 2, block.z + (-a * block.length * Math.sin(block.rotation) + b * block.depth * Math.cos(block.rotation)) / 2])
+  const plinths = []
+  const blocks = []
   for (const block of farBlocks(road)) {
+    let lift = 0
+    let floors = block.floors
+    if (rocher) {
+      const on = corners(block).map(([x, z]) => rocher.height(x, z))
+      if (Math.max(...on) > 1) {
+        if (Math.max(...on) - Math.min(...on) > 6) continue // au bord de la falaise : retiré
+        lift = Math.min(...on)
+        floors = 3 + (block.seed % 3)
+      }
+    }
+    if (!lift && terrace) lift = terrace(block.x, block.z)
+    if (lift > 2 && !(rocher && floors !== block.floors)) plinths.push({ ...block, lift })
+    blocks.push({ ...block, floors, lift })
+  }
+  const families = new Map()
+  for (const block of blocks) {
     const key = `${block.length}|${block.depth}|${block.floors}`
     if (!families.has(key)) families.set(key, [])
     families.get(key).push(block)
@@ -84,10 +107,27 @@ export function buildSurroundings(THREE, road, resources) {
     members.forEach((block, index) => {
       // Posé sur le point le plus bas de son emprise, enfoncé de 2 m : jamais de vide sous la façade.
       const low = Math.min(...[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([a, b]) => groundY(block.x + (a * block.length) / 2, block.z + (b * block.depth) / 2)))
-      matrix.compose(place.set(block.x, low - 2 + height / 2, block.z), rotation.setFromAxisAngle(up, block.rotation), scale)
+      matrix.compose(place.set(block.x, low - 2 + (block.lift ?? 0) + height / 2, block.z), rotation.setFromAxisAngle(up, block.rotation), scale)
       mesh.setMatrixAt(index, matrix)
       mesh.setColorAt(index, colour.set(palette.tall[block.seed % palette.tall.length]).lerp(colour.clone().set(palette.walls[(block.seed >> 3) % palette.walls.length]), 0.5).multiplyScalar(0.94 + random() * 0.1))
     })
+    mesh.receiveShadow = true
+    mesh.computeBoundingSphere()
+    keep(mesh)
+    group.add(mesh)
+  }
+
+  // Socles des gradins : murs de pierre du sol jusqu'au pied du pâté, un peu plus larges (jugement de Claude).
+  if (plinths.length) {
+    const unit = keep(new THREE.BoxGeometry(1, 1, 1))
+    const stone = keep(new THREE.MeshStandardMaterial({ color: '#cbbf9f', roughness: 1 }))
+    const mesh = new THREE.InstancedMesh(unit, stone, plinths.length)
+    plinths.forEach((block, index) => {
+      const low = Math.min(...corners(block).map(([x, z]) => groundY(x, z)))
+      matrix.compose(place.set(block.x, low - 2 + block.lift / 2, block.z), rotation.setFromAxisAngle(up, block.rotation), scale.set(block.length + 6, block.lift + 0.5, block.depth + 6))
+      mesh.setMatrixAt(index, matrix)
+    })
+    scale.set(1, 1, 1)
     mesh.receiveShadow = true
     mesh.computeBoundingSphere()
     keep(mesh)

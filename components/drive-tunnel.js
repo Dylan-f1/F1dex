@@ -39,7 +39,7 @@ export function buildTunnel(THREE, road, resources) {
   // matière (un seul objet par matière). `profile` : [écart, hauteur] ; deux points égaux qui se suivent font une arête
   // vive.
   const sweeps = new Map()
-  function sweep(key, profile, { tint, dim = false, from = TUNNEL.from, to = TUNNEL.to, tile = TILE, lift = 0 }) {
+  function sweep(key, profile, { tint, dim = false, from = tunnel.from, to = tunnel.to, tile = TILE, lift = 0 }) {
     if (!sweeps.has(key)) sweeps.set(key, { positions: [], uvs: [], colours: [], indices: [] })
     const part = sweeps.get(key)
     const first = part.positions.length / 3
@@ -108,7 +108,7 @@ export function buildTunnel(THREE, road, resources) {
   const lamp = new THREE.Color('#fff2cc')
   const { every, inset } = TUNNEL.lamps
   const lampAcross = TUNNEL.half - inset
-  for (let s = TUNNEL.from + every; s < TUNNEL.to - 2; s += every) {
+  for (let s = tunnel.from + every; s < tunnel.to - 2; s += every) {
     const index = indexAt(road, s)
     const ahead = offsetPoint(road, indexAt(road, s + 1), 0)
     const here = offsetPoint(road, index, 0)
@@ -125,7 +125,7 @@ export function buildTunnel(THREE, road, resources) {
   // Façades : un mur plein percé d'une ouverture rectangulaire (photo de l'entrée côté Portier), posé en travers de la route à chaque bout.
   const { half, height, depth } = TUNNEL.portal
   const frame = material({ map: concrete, color: FRAME, roughness: 0.95, side: THREE.DoubleSide })
-  for (const s of [TUNNEL.from, TUNNEL.to]) {
+  for (const s of [tunnel.from, tunnel.to]) {
     const index = indexAt(road, s)
     const centre = offsetPoint(road, index, 0)
     const right = offsetPoint(road, index, 1)
@@ -149,7 +149,7 @@ export function buildTunnel(THREE, road, resources) {
   return { group }
 
   // Toit du tunnel (choix de Dylan, 2026-12-01) : la dalle plate, puis des immeubles. L'hôtel posé sur le tunnel
-  // (lib/monaco-landmarks.js) garde sa place : rien d'autre ne se pose sous lui.
+  // (lib/circuits/monaco.js) garde sa place : rien d'autre ne se pose sous lui.
   function buildRoof() {
     const hotel = getScenery(road).landmarks.find((landmark) => landmark.overhead)
     const skip = hotel ? [hotel.s - hotel.length / 2, hotel.s + hotel.length / 2] : null

@@ -11,6 +11,10 @@ import { loadBest, saveBest } from '@/lib/best-laps'
 import { ASSISTS, DEFAULT_ASSIST } from '@/lib/car-physics'
 import { DRIVE, buildDriveTrack, chooseNextTyre, createDriveState, groundUnder, pointAt, raceStints, stepDrive, tyreAge } from '@/lib/car-drive'
 import { getFeatures } from '@/lib/circuit-features'
+import { decorTrial } from '@/lib/circuit-setting'
+import { monacoTrial } from '@/lib/monaco-v2'
+import { monacoRidges } from '@/lib/monaco-v2-relief'
+import { buildMonacoV2 } from './drive-monaco-v2'
 import { getCity, getScenery } from '@/lib/circuit-scenery'
 import { teamKit } from '@/lib/pit-garage'
 import { getPitLane, relOf } from '@/lib/pit-lane'
@@ -124,6 +128,10 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
   const showroomClip = { near: camera.near, far: camera.far }
   const forward = new THREE.Vector3()
   const lookAt = new THREE.Vector3()
+  // Décor en essai (?decor=<slug>, docs/CIRCUITS.md) : lu avant tout calcul du décor.
+  decorTrial(window.location.search)
+  // Monaco v2 en essai (?monaco=v2, ou ?monaco=grillage,tours:b…, lib/monaco-v2.js) : sans le paramètre, rien ne change.
+  monacoTrial(window.location.search)
   // Ambiance choisie par l'adresse (?ciel=jour, soir ou couvert) : voir lib/ambiance.js.
   const ambiance = AMBIANCES[pickAmbiance(window.location.search)]
   const fill = new THREE.DirectionalLight(FILL_LIGHT.colour, ambiance.fill)
@@ -155,10 +163,11 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
     const pits = buildPit(THREE, road, resources)
     for (const part of [buildings, pits]) part.setColours?.(colours)
     const trees = buildTrees(THREE, road, groundY, ambiance.fog.far, resources)
-    const sky = buildSky(THREE, ambiance, heading, resources)
+    const sky = buildSky(THREE, ambiance, heading, resources, monacoRidges(road))
+    const monacoV2 = buildMonacoV2(THREE, road, resources)
     const guide = buildGuide(THREE, road, resources)
     guide.mesh.visible = showLine
-    group.add(sky.group, surfaces.group, guide.mesh, buildings.group, city.group, landmarks.group, harbour.group, tunnel.group, outskirts.group, pits.group, trees.group)
+    group.add(sky.group, surfaces.group, guide.mesh, buildings.group, city.group, landmarks.group, harbour.group, tunnel.group, outskirts.group, pits.group, trees.group, monacoV2.group)
     group.visible = active
     scene.add(group)
     return {
@@ -180,6 +189,7 @@ export function createDriveMode({ THREE, scene, camera, controls, canvas, sun, r
         harbour.update(view)
         outskirts.update(view)
         trees.update(view)
+        monacoV2.update(view)
       },
     }
   }
